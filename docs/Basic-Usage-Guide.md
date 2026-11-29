@@ -209,6 +209,7 @@ The `ImgWindow` API provides several optional hooks you can override to tightly 
 * **`IsInsideSim()`**: Returns `true` if the window is floating within the 2D X-Plane simulator canvas (`!IsPoppedOut() && !IsInVR()`).
 * **`IsWindowInFront()`**: Returns `true` if the window is currently at the top of the Z-order stack.
 * **`GetVisible()`**: Returns `true` if the window is currently visible.
+* **`ImgWindow::GetModifierKeys(bool* outIsLive = nullptr)`** *(static, v2.5.1+)*: Returns live `XPLMKeyFlags` (`xplm_ShiftFlag`, `xplm_ControlFlag`, `xplm_OptionAltFlag`, plus `xplm_CapsLockFlag` on XP 12.4.4+) by dynamically resolving X-Plane 12.4.4+'s `XPLMGetModifierKeys()` across macOS, Windows, and Linux and falling back cleanly to `CGEventSourceFlagsState` (macOS) / `GetKeyState` (Windows) on older X-Plane builds. Sets `*outIsLive = true` whenever live polling is available.
 
 ### 3.5 VR Handling
 The `ImgWindow` framework includes built-in support for seamlessly displaying your windows in X-Plane's VR environment.

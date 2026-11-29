@@ -535,7 +535,7 @@ Compile your plugin, drop the resulting `.xpl` into your `X-Plane/Resources/plug
 Look at X-Plane's `Log.txt` to verify `ImgWindow` initializing its modern graphics bridge:
 
 ```text
-ImgWindow v2.5.0: [YourPlugin] using Panel Graphics for ImGui rendering.
+ImgWindow v2.5.1: [YourPlugin] using Panel Graphics for ImGui rendering.
 ```
 *(On older simulator versions without Panel Graphics support, `ImgWindow` falls back to its legacy OpenGL pipeline and logs the reason.)*
 

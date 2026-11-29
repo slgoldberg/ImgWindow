@@ -13,8 +13,8 @@ Here are the major additions to the framework since it was forked:
   - **`ImGui v1.90` Keyboard event processing:**<br>
   This is a completely transparent rewrite under the hood. XPLM Window API's keyboard handling remains identical from your plugin's perspective, but it fully supports ImGui's v1.90 keyboard IO refactor. You still get full "editing shortcuts" (Ctrl+C/V, Shift+arrow selections) working perfectly across Windows, Linux, and macOS.
   
-    * **Hardware Modifier Key Synchronization:**<br>
-      Eliminates the long-standing XPLM "sticky Shift / stuck Ctrl" bug. Every frame, `ImgWindow` queries OS hardware modifier state directly (`CGEventSourceFlagsState` on macOS, `GetKeyState` on Windows) and synchronizes Dear ImGui's modifier latches, preventing keys from remaining stuck down if key-up events are consumed by X-Plane or the OS during focus changes.
+    * **Hardware Modifier Key Synchronization (`ImgWindow::GetModifierKeys()`, v2.5.1+):**<br>
+      Eliminates the long-standing XPLM "sticky Shift / stuck Ctrl" bug across all platforms. Every frame, `ImgWindow` queries live modifier state via `ImgWindow::GetModifierKeys()` -- dynamically resolving X-Plane 12.4.4+'s native `XPLMGetModifierKeys()` (macOS, Windows, and Linux with zero X11 dependencies) and falling back transparently to `CGEventSourceFlagsState` (macOS) or `GetKeyState` (Windows) on older X-Plane builds -- preventing keys from remaining stuck down if key-up events are consumed by X-Plane or the OS during focus changes. Plugins can also call `ImgWindow::GetModifierKeys(&isLive)` directly.
     * **Comprehensive Virtual Key Mapping:**<br>
       Provides complete mapping in `vpXPLMKeyToImGuiKey` for all X-Plane virtual keys (equals, minus, letters A-Z, punctuation, numpad, F1-F12), enabling window-level hotkeys (e.g. `Cmd+=`, `Cmd+-`, `Ctrl+Z`, `Ctrl+F`) to work reliably.
     * **Window-Level Keyboard Focus Management:**<br>
@@ -36,7 +36,7 @@ Here are the major additions to the framework since it was forked:
     _**N.B.:** We did this so your code shouldn't have to change at all. We intentionally hide ImGui's new per-window atlas management (which would needlessly complicate 98% of X-Plane plugins). ImgWindow just auto-detects your ImGui version at compile time and does the heavy lifting for you._
 
 + **A universal, dynamic "Panel Graphics Bridge":**<br>
-  Across **all** supported Dear ImGui versions (legacy v1.7x/v1.8x, interim v1.90 -- v1.91, and modern v1.92+), you can take full advantage of the modern X-Plane 12.4.4+ **Panel Graphics API** (Vulkan/Metal) _without_ forcing your plugin to require `XPLM440=1` or upgrading your bundled ImGui dependency!
+  Across **all** supported Dear ImGui versions (legacy v1.7x/v1.8x, interim v1.90 -- v1.91, and modern v1.92 -- v1.93+), you can take full advantage of the modern X-Plane 12.4.4+ **Panel Graphics API** (Vulkan/Metal) _without_ forcing your plugin to require `XPLM440=1` or upgrading your bundled ImGui dependency!
   
 > [!NOTE]
 > This is a **critical build choice!**
@@ -82,7 +82,7 @@ API**, available in the XPLM v4.4 SDK (starting with X-Plane v12.4.4).
 Components in this library assume the availability of the X-Plane XPLM3 or
 later SDK, and rely on the developer including these files within their own
 build projects for any X-Plane plugins that use ImGui, which must also be
-installed (compatible with Dear ImGui v1.78 WIP through v1.92+, with native support for the new `ImFontAtlas` API in ImGui v1.92+). Later versions may work fine, but no guarantees are made.
+installed (compatible with Dear ImGui v1.78 WIP through v1.93+, with native support for the new `ImFontAtlas` API in ImGui v1.92+ and `ImDrawData::CmdLists.Size` in ImGui v1.93+). Later versions may work fine, but no guarantees are made.
 
 ## Components in this Repository
 
