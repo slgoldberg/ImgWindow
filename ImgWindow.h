@@ -37,8 +37,8 @@
 
 // Version format: MmmPP (Major, 2-digit Minor, 2-digit Patch)
 // e.g., v2.0.0 becomes 20000. v1.12.3 becomes 11203.
-#define IMGWINDOW_VERSION       "2.5.3"
-#define IMGWINDOW_VERSION_NUM   20503
+#define IMGWINDOW_VERSION       "2.6.0"
+#define IMGWINDOW_VERSION_NUM   20600
 
 #include "SystemGL.h"
 
@@ -58,6 +58,7 @@
 
 #include <XPLMDisplay.h>
 #include <XPLMProcessing.h>
+#include <XPLMUtilities.h>
 #include <imgui.h>
 #include <queue>
 
@@ -515,6 +516,25 @@ public:
      *                   unavailable on the current platform/simulator (e.g. pre-12.4.4 Linux). */
     static XPLMKeyFlags GetModifierKeys(bool* outIsLive = nullptr);
 
+    /** DeferCommand() safely queues an XPLMCommandRef from inside buildInterface()
+     *  (or any ImGui draw callback) so XPLMCommandOnce(inCmd) executes on the next
+     *  BeforeFlightModel flight loop tick -- completely outside ImGui and X-Plane's
+     *  active drawing phase.
+     *
+     *  Always prefer DeferCommand() over calling XPLMCommandOnce() directly inside
+     *  buildInterface() when the target command might construct, show, hide, or
+     *  destroy an ImgWindow (which would switch or corrupt the active ImGui context).
+     *  Passing nullptr is a safe no-op.
+     */
+    static void DeferCommand(XPLMCommandRef inCmd);
+
+    /** Optional global cursor-enable query callback (e.g. wired to ImGui::GetDynamicCursorsEnabled
+     *  when using ImGee). When registered and returning false, ImgWindow suppresses ImGui's
+     *  software cursor and yields to X-Plane's zero-latency hardware OS cursor. */
+    typedef bool (*DynamicCursorQueryFn)();
+    static void SetDynamicCursorQueryCallback(DynamicCursorQueryFn fn);
+    static DynamicCursorQueryFn GetDynamicCursorQueryCallback();
+
     // -----------------------------------------------------------------------
     // DEPRECATED ALIASES (Retained for API backwards compatibility for now)
     // -----------------------------------------------------------------------
@@ -718,8 +738,13 @@ private:
                                       float inElapsedTimeSinceLastFlightLoop,
                                       int inCounter,
                                       void *inRefcon);
+    static void ScheduleDeferredFlightLoop();
     static std::queue<ImgWindow *>  sPendingDestruction;
+    static std::queue<XPLMCommandRef> sPendingCommands;
     static XPLMFlightLoopID         sSelfDestructHandler;
+    static DynamicCursorQueryFn     sDynamicCursorQueryFn;
+
+    bool IsEffectiveImgCursorEnabled() const;
 
 
     int HandleMouseClickGeneric(

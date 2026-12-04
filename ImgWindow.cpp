@@ -658,6 +658,7 @@ ImgWindow::ImgWindow(
 
 ImgWindow::~ImgWindow()
 {
+    ImGuiContext* prevContext = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(mImGuiContext);
 #ifdef IMGUI_V192_REFACTOR
     ImGuiIO& io = ImGui::GetIO();
@@ -702,6 +703,9 @@ ImgWindow::~ImgWindow()
         }
     }
     ImGui::DestroyContext(mImGuiContext);
+    if (prevContext && prevContext != mImGuiContext) {
+        ImGui::SetCurrentContext(prevContext);
+    }
     XPLMDestroyWindow(mWindowID);
 }
 
@@ -1631,7 +1635,8 @@ ImgWindow::updateImgui()
 
         const bool isInsideContent = isMouseInside && !IsInSelfResizeBorder(mouseX, mouseY);
 
-        if (!isAppForeground && bUseImgCursors) {
+        const bool effectiveImgCursors = IsEffectiveImgCursorEnabled();
+        if ((!isAppForeground || !effectiveImgCursors) && bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
 
@@ -2236,7 +2241,7 @@ ImgWindow::HandleCursorFuncCB(
 #endif
     io.MousePos = ImVec2(outX, outY);
 
-    if (!thisWindow->bUseImgCursors || !isAppForeground) {
+    if (!thisWindow->IsEffectiveImgCursorEnabled() || !isAppForeground) {
         // Defer to XPLM's default hardware cursor when dynamic ImGui cursors are disabled
         // or when X-Plane is unfocused in the background (preventing double cursors):
         io.MouseDrawCursor = false;
@@ -2429,10 +2434,8 @@ ImgWindow::IsInsideWindowDragArea (int x, int y) const
 
 
 void
-ImgWindow::SafeDelete()
+ImgWindow::ScheduleDeferredFlightLoop()
 {
-    mIsPendingDestruction = true;
-    sPendingDestruction.push(this);
     if (sSelfDestructHandler == nullptr) {
         XPLMCreateFlightLoop_t flParams{
             sizeof(flParams),
@@ -2442,7 +2445,51 @@ ImgWindow::SafeDelete()
         };
         sSelfDestructHandler = XPLMCreateFlightLoop(&flParams);
     }
-    XPLMScheduleFlightLoop(sSelfDestructHandler, -1, 1);
+    if (sSelfDestructHandler != nullptr) {
+        XPLMScheduleFlightLoop(sSelfDestructHandler, -1, 1);
+    }
+}
+
+void
+ImgWindow::SafeDelete()
+{
+    mIsPendingDestruction = true;
+    sPendingDestruction.push(this);
+    ScheduleDeferredFlightLoop();
+}
+
+void
+ImgWindow::DeferCommand(XPLMCommandRef inCmd)
+{
+    if (inCmd == nullptr) {
+        return;
+    }
+    sPendingCommands.push(inCmd);
+    ScheduleDeferredFlightLoop();
+}
+
+void
+ImgWindow::SetDynamicCursorQueryCallback(DynamicCursorQueryFn fn)
+{
+    sDynamicCursorQueryFn = fn;
+}
+
+ImgWindow::DynamicCursorQueryFn
+ImgWindow::GetDynamicCursorQueryCallback()
+{
+    return sDynamicCursorQueryFn;
+}
+
+bool
+ImgWindow::IsEffectiveImgCursorEnabled() const
+{
+    if (!bUseImgCursors) {
+        return false;
+    }
+    if (sDynamicCursorQueryFn != nullptr && !sDynamicCursorQueryFn()) {
+        return false;
+    }
+    return true;
 }
 
 ImTextureID ImgWindow::CreateTexture(const unsigned char* pixels, int width, int height) {
@@ -2542,6 +2589,15 @@ void ImgWindow::Shutdown() {
         }
     }
     s_TexturesPendingDestruction.clear();
+
+    // 2. Drain/clear deferred flight loop and queued commands cleanly on plugin unload
+    while (!sPendingCommands.empty()) {
+        sPendingCommands.pop();
+    }
+    if (sSelfDestructHandler != nullptr) {
+        XPLMDestroyFlightLoop(sSelfDestructHandler);
+        sSelfDestructHandler = nullptr;
+    }
 }
 
 ImTextureID ImgWindow::RegisterNamedTexture(const std::string& name, const unsigned char* rgba_pixels, int width, int height)
@@ -2746,8 +2802,10 @@ ImgWindow::ClearActiveInputTextIfClickedOutside()
     return false;
 }
 
-std::queue<ImgWindow *>  ImgWindow::sPendingDestruction;
-XPLMFlightLoopID         ImgWindow::sSelfDestructHandler = nullptr;
+std::queue<ImgWindow *>     ImgWindow::sPendingDestruction;
+std::queue<XPLMCommandRef>  ImgWindow::sPendingCommands;
+XPLMFlightLoopID            ImgWindow::sSelfDestructHandler = nullptr;
+ImgWindow::DynamicCursorQueryFn ImgWindow::sDynamicCursorQueryFn = nullptr;
 
 float
 ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
@@ -2759,6 +2817,22 @@ ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
         auto *thisObj = sPendingDestruction.front();
         sPendingDestruction.pop();
         delete thisObj;
+    }
+
+    // Swap into a local queue before dispatching so any re-entrant DeferCommand()
+    // called by a command handler cleanly schedules for the next flight loop tick.
+    std::queue<XPLMCommandRef> commandsToRun;
+    commandsToRun.swap(sPendingCommands);
+    while (!commandsToRun.empty()) {
+        XPLMCommandRef cmd = commandsToRun.front();
+        commandsToRun.pop();
+        if (cmd != nullptr) {
+            XPLMCommandOnce(cmd);
+        }
+    }
+
+    if (!sPendingDestruction.empty() || !sPendingCommands.empty()) {
+        return -1.0f;
     }
     return 0;
 }

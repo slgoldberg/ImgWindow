@@ -22,4 +22,20 @@
   #endif
 #endif
 #include "ImGee/imgee.h"
+
+// Automatically synchronize ImgWindow's software-cursor gate with ImGee's global
+// dynamic cursor setting (ImGui::SetDynamicCursorsEnabled) whenever both headers
+// are present in a translation unit (zero mandatory coupling in core ImgWindow).
+#if defined(IMGWINDOW_H) && defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+namespace ImgWindowImGeeBridge {
+    struct AutoWireDynamicCursors {
+        AutoWireDynamicCursors() {
+            if (ImgWindow::GetDynamicCursorQueryCallback() == nullptr) {
+                ImgWindow::SetDynamicCursorQueryCallback(&ImGui::GetDynamicCursorsEnabled);
+            }
+        }
+    };
+    static AutoWireDynamicCursors s_AutoWireDynamicCursors;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif // IMGUI_CONTRIB_IMGEE_H

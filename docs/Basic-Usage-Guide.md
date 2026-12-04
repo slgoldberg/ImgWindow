@@ -218,12 +218,21 @@ By default, windows are created in the 2D layered window system (e.g., `xplm_Win
 
 *(Note: The framework checks the VR state automatically whenever you call `SetVisible(true)`. It does not continuously poll the VR state in the background. If you want an already-open 2D window to instantly teleport into VR the moment the user puts their headset on, your plugin will need to track the VR DataRef and explicitly toggle the window's visibility to trigger the transition!)*
 
-### 3.6 Safe Window Destruction
-Never use the standard C++ `delete` operator to destroy your window instance (and thus the window itself) from inside an ImGui callback (like a button press which happens in a "draw" cycle callback). Doing so will destroy the object while ImGui is still actively processing its draw tree, causing an instant crash.
+### 3.6 Safe Window Destruction & Deferred Commands (`SafeDelete`, `DeferCommand`)
+Inside `buildInterface()`, your code is running mid-frame inside ImGui and X-Plane's active drawing callback. Three actions are **never safe** to perform directly inside `buildInterface()`:
 
-Instead, always call **`SafeDelete()`**, which is an `ImgWindow` helper method. This **queues the window instance for destruction**, deferring the actual deletion to a static XPLM Flight Loop Callback that safely destroys the window pointer in the `BeforeFlightModel` phase (entirely outside of the ImGui and X-Plane drawing loops).
+1. **Calling `delete this` (or deleting the active `ImgWindow`):** Destroys the ImGui context while ImGui is still building its draw list, causing an instant crash. Always call **`SafeDelete()`**, which queues the window for deletion on a static XPLM flight-loop callback in the `BeforeFlightModel` phase (completely outside the drawing loop).
+2. **Constructing a new `ImgWindow` directly inside `buildInterface()`:** `ImgWindow`'s constructor calls `ImGui::CreateContext(...)` and switches ImGui's active context (`ImGui::SetCurrentContext`) to the new window, corrupting the enclosing window's in-progress frame. Defer window creation to a flight loop or an X-Plane command handler invoked via `DeferCommand(...)`.
+3. **Calling `XPLMCommandOnce(cmd)` directly inside `buildInterface()`** when the command might create, show, hide, or destroy an `ImgWindow`: Use **`ImgWindow::DeferCommand(XPLMCommandRef inCmd)`** *(static, v2.6.0+)* instead. It queues the `XPLMCommandRef` onto the same `BeforeFlightModel` flight loop (and cleans up cleanly in `ImgWindow::Shutdown()`):
+   ```cpp
+   if (ImGui::Button("Open Companion Window")) {
+       ImgWindow::DeferCommand(gOpenCompanionCmd);
+   }
+   ```
 
-&rarr;&nbsp;_Note: don't confuse the `ImgWindow::SafeDelete()` helper method with the `ImgWindow::DeleteTexture()` method! **They serve completely different purposes!**_
+*(Note: `~ImgWindow()` also saves and restores any enclosing sibling `ImGuiContext*` when destroying a different window outside its own draw loop, and `ImgWindow::SetDynamicCursorQueryCallback(...)` -- auto-wired by `contrib/imgee.h` to `ImGui::GetDynamicCursorsEnabled` -- drops cleanly back to X-Plane's zero-latency hardware OS cursor whenever dynamic cursors are turned off.)*
+
+&rarr;&nbsp;_Note: don't confuse `ImgWindow::SafeDelete()` with `ImgWindow::DeleteTexture()` -- they serve completely different purposes!_
 
 ---
 
