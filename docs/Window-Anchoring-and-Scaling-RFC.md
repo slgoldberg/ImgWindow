@@ -1,6 +1,6 @@
 # ImgWindow & ImGee RFC: Anchor-Aware Window Scaling, Positioning & Unified Chrome
 
-**Status:** Rev 2 -- Converged Design Doc (Incorporating `FlyWithLua v2.8.25` Live Field Report; No Code Changes Yet)  
+**Status:** Rev 2.1 -- Converged Design Doc (Incorporating `FlyWithLua v2.8.25` Field Report & ABC Transient Canvas Pattern; No Code Changes Yet)  
 **Target:** `ImgWindow v2.6.0+` & `ImGee v1.6.0+`  
 **Related:** `ImgWindow::ScaleWindowGeometry`, `ResizeToScale`, `ClampGeometryToScreen`, `ApplyBoxelSizeToPoppedOutOS`, `DeferCommand`, `ImgDocWindow`, `FWLLuiGeeWindow`, `imgui4xp`, `XPPython3`/`PyGee`, and ABC (A-Better-Camera) zero-chrome widgets.
 
@@ -124,6 +124,19 @@ Validated directly in `FWLLuiGeeWindow` live X-Plane 12 testing:
 - Piggyback a per-frame `DeferPositioningMode(XPLMWindowPositioningMode mode, int monitorIndex = -1)` onto the existing `BeforeFlightModel` flight loop introduced in Track C (`DeferCommand`), unregistering any pending entry in `~ImgWindow()` so destroyed windows can never dangle.
 - Result: 100% crash-safe Pop-Out/Pop-In that executes on the very next frame (instantaneous, instead of waiting on a 1-second timer).
 
+### 3.7 Transient Transparent Canvas Expansion (For Micro Widgets, Pop-Up Menus & Rich Tooltips)
+
+Because ImGui popups and tooltips inside an `ImgWindow` clip strictly to the host XPLM window rect, a 1- or 2-row widget (such as ABC's status bar) does **not** have to cram a 30-row pop-up menu or a multi-line Markdown tooltip into its tiny resting footprint:
+
+- **How the hybrid pattern works in X-Plane:**
+  - The widget keeps a compact **resting rect** (e.g. `800x32` boxels) pinned to its resting anchor (`BottomLeft`, `BottomCenter`, `BottomRight`, or `Top*`).
+  - While a pop-up / pop-down menu, Configurator popover, or rich Markdown tooltip ("a page out of the user manual") is open, the host requests a **transient transparent canvas expansion** `(padLeft, padTop, padRight, padBottom)` around the resting rect -- expanding both vertically (upward or downward, up to monitor limits before scrolling) **and horizontally** (left or right away from monitor edges so rich side-by-side tooltips have room to render!).
+  - The outer expansion area is rendered completely transparent (no visible backdrop), while the visible 1-2 line widget stays pinned at its exact screen coordinates inside the expanded canvas (zero pixel shift!).
+  - The instant the popup/tooltip closes, the canvas snaps cleanly back to the exact resting rect.
+- **Why `ImgWindow` needs a tiny mechanism primitive for this (Phase 2):**
+  - Separating **transient canvas padding** from persistent `ResizeAnchored()` guarantees that opening a 30-row menu or full-page tooltip **never** mutates `mOriginalContentW/H`, `mLogicalContentW/H`, or saved `Rect`, and never trips popped-out manual-resize detection.
+  - Exposing `GetMonitorBoundsForWindow()` lets the widget compute exact available space above, below, left, and right of its resting bar so menus auto-flip upward vs. downward and side tooltips auto-flip left vs. right against monitor edges.
+
 ---
 
 ## 4. Layer 2: Unified 3-Tier `ImGee` Window Chrome
@@ -141,9 +154,11 @@ Because ImGui popups and tooltips inside an `ImgWindow` clip strictly to the hos
      - Never open while `is_moving` (`IsBeingDragged()`) is true.
      - Auto-close immediately on `is_moving`, `!is_in_front` (window defocus), explicit `[Close]` button, `Esc`, or clicking `[⚙]` again.
      - Reset `zoom_slider_dragging = false` at the top of every frame so a mid-drag popup close can never strand a pending zoom commit.
-3. **Level 3 -- Micro (`Strip` / `Bar` -- Flipside, Phase 2):**
-   - Primarily **height-constrained** rather than width-constrained: tiny 1-2 line cockpit strips/HUDs (e.g. an 800x32px ABC status bar) where a popover or multi-line tooltip cannot physically fit inside the host rect vertically.
-   - Clicking `[⚙]` **flips the widget onto its back face ("config mode")** -- either ultra-compact inline back-face controls (`[Zoom] [Theme] [Glass] [Done]`) or a temporary flip-card expansion that snaps cleanly back to the exact micro footprint on `Done` without mutating saved `Rect`.
+3. **Level 3 -- Micro (`Strip` / `Bar` -- Transient Canvas + Flipside Hybrid, Phase 2):**
+   - Primarily **height-constrained** rather than width-constrained: tiny 1-2 line cockpit strips/HUDs (e.g. an `800x32` ABC status bar) whose resting boxel height cannot fit popups or multi-line tooltips natively.
+   - Two complementary mechanisms handle this cleanly depending on window mode and preference:
+     - **Transient Transparent Canvas Expansion (In-Sim 2D):** Temporarily expands the invisible host XPLM canvas upward/downward (for tall pop-up/pop-down menus or Configurator popovers) and horizontally (for rich, manual-page Markdown tooltips beside menu items), leaving the visible strip pixel-stationary and snapping back cleanly to the resting rect on close without touching saved geometry (Section 3.7).
+     - **Flipside (Back-Face Config Mode):** For ultra-compact inline config (or modes where transparent canvas expansion isn't available/desired, e.g. popped-out OS or VR strips), `[⚙]` flips the strip onto its reverse face (`[Zoom] [Theme] [Glass] [Done]`) and flips cleanly back on `Done` without mutating saved `Rect`.
 
 ### 4.2 Minimum Width & Responsive Degradation Policies
 
@@ -186,7 +201,7 @@ Fixed-`1.0x` chrome exposes `CalcChromeMinWidth(config)` so each window owner ca
 
 ### Policy D: ABC Zero-Chrome Auto-Wrap Strip + Drag-to-Third Alignment (Phase 2)
 - Resting default anchor: `WindowAnchor::BottomLeft()` (grows up and right as auto-layout content changes).
-- Level-3 `Strip` chrome (Flipside back-face config mode for height-constrained 1-2 line bars).
+- Level-3 `Strip` chrome: uses **Transient Transparent Canvas Expansion** (Section 3.7) in-sim for tall pop-up/pop-down menus and horizontal side-by-side rich Markdown tooltips (zero pixel shift on the resting bar, zero mutation of saved `Rect`), with **Flipside** back-face config mode as the inline fallback.
 - When `kPolicyAllowAlignment` is enabled:
   1. During `onMoveDrag()`, query `GetAnchorMonitorFraction(anchor, fx, fy)`:
      - `fx < 1/3` -> preview Left-aligned (`|<`)
@@ -215,6 +230,7 @@ Fixed-`1.0x` chrome exposes `CalcChromeMinWidth(config)` so each window owner ca
 - **Phase 1B -- Shared `ImGee` Chrome + Optional `contrib/` Glue (`ImGee-sandbox` + `ImgWindow-sandbox`):**
   - Pure-ImGui `ImGui::WindowChrome` in `ImGee` supporting Level 1 (`Panel`, top-left Zoom, `MinWidthLock` / `AdaptiveCollapse`) and Level 2 (`Widget` `[⚙]` Configurator + full popup hygiene), with split `glass_opacity` / `opaque_saturation`.
   - Thin opt-in `contrib/` host glue in `ImgWindow` migrating `ImgDocWindow`, `imgee_demo.h`, `FlyWithLua` (`FWLLuiGeeWindow`), and `imgui4xp` onto one shared chrome implementation.
-- **Phase 2 -- Micro `Strip` Flipside & Gesture Policies:**
-  - Level-3 height-constrained Flipside back-face config mode in `ImGee::WindowChrome`.
+- **Phase 2 -- Micro `Strip` (Transient Canvas + Flipside) & Gesture Policies:**
+  - `ImgWindow` transient transparent canvas expansion primitive (`SetTransientCanvasPadding` / resting-rect isolation for tall pop-up/pop-down menus and horizontal rich-tooltip breathing room).
+  - Level-3 Flipside back-face config mode in `ImGee::WindowChrome`.
   - ABC zero-chrome drag-to-third alignment policy integration + optional anchor-following chrome mirroring if real layouts need it.
