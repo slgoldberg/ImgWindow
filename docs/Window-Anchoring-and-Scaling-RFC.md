@@ -1,6 +1,6 @@
 # ImgWindow & ImGee RFC: Anchor-Aware Window Scaling, Positioning & Unified Chrome
 
-**Status:** Rev 2.1 -- Converged Design Doc (Incorporating `FlyWithLua v2.8.25` Field Report & ABC Transient Canvas Pattern; No Code Changes Yet)  
+**Status:** Rev 2.2 -- Converged Design Doc (Incorporating `FlyWithLua v2.8.25` Field Report, ABC Transient Canvas Pattern & VR SelfDecorated Chrome Rules; No Code Changes Yet)  
 **Target:** `ImgWindow v2.6.0+` & `ImGee v1.6.0+`  
 **Related:** `ImgWindow::ScaleWindowGeometry`, `ResizeToScale`, `ClampGeometryToScreen`, `ApplyBoxelSizeToPoppedOutOS`, `DeferCommand`, `ImgDocWindow`, `FWLLuiGeeWindow`, `imgui4xp`, `XPPython3`/`PyGee`, and ABC (A-Better-Camera) zero-chrome widgets.
 
@@ -152,7 +152,7 @@ Because ImGui popups and tooltips inside an `ImgWindow` clip strictly to the hos
    - Medium-small windows (e.g. `328x252` rotary-knob mixer) with no horizontal room for Row 2, *but* enough vertical body area to host a **100% opaque, fixed-`1.0x` `[⚙]` Configurator popover** pinned directly below `[⚙]` at top-left.
    - **Mandatory popup hygiene:**
      - Never open while `is_moving` (`IsBeingDragged()`) is true.
-     - Auto-close immediately on `is_moving`, `!is_in_front` (window defocus), explicit `[Close]` button, `Esc`, or clicking `[⚙]` again.
+     - Auto-close immediately on `is_moving`, `(!is_in_front && !is_in_vr)` (window defocus -- gated with `!is_in_vr` because X-Plane VR focus semantics differ from 2D floating windows), explicit `[Close]` button, `Esc`, or clicking `[⚙]` again.
      - Reset `zoom_slider_dragging = false` at the top of every frame so a mid-drag popup close can never strand a pending zoom commit.
 3. **Level 3 -- Micro (`Strip` / `Bar` -- Transient Canvas + Flipside Hybrid, Phase 2):**
    - Primarily **height-constrained** rather than width-constrained: tiny 1-2 line cockpit strips/HUDs (e.g. an `800x32` ABC status bar) whose resting boxel height cannot fit popups or multi-line tooltips natively.
@@ -180,6 +180,16 @@ Fixed-`1.0x` chrome exposes `CalcChromeMinWidth(config)` so each window owner ca
   - **Zero lost preferences:** Popping out, dialing down Saturation, and popping back in restores the user's exact `glass_on` state *and* their exact `glass_opacity` (e.g. `65%`) with zero surprise clamps or clobbered settings.
 - **Dynamic Cursor toggle (`[↗]`):** Filled/outline pointer arrow glyph toggling per-window cursor handling (`SetImgCursorHandling`), capturing `wasDisabled` before `PushStyleVar` so mid-frame toggles never mismatch `PopStyleVar`.
 - **Theme-native chrome styling & fonts:** Chrome buttons (`[⚙]`, `[Pop-Out]`, `[Pop-In]`) inherit active theme `ImGuiCol_Button` / `ButtonHovered` / `Text` (no hardcoded color overrides). Row 2, Configurator, and Footer use crisp proportional `1.0x` UI font (never Proggy); monospace is reserved strictly for the Row-1 drag-bar title.
+
+### 4.4 VR Chrome Invariant (`SelfDecorated` vs. `RoundRectangle`)
+
+Verified live in X-Plane 12 VR: for `SelfDecorated` (`2`) and `SelfDecoratedResizable` (`3`) windows in VR (`IsInVR() == true`), X-Plane draws **zero** native titlebar and **zero** native `[X]` close button (only `RoundRectangle` decoration `1` receives X-Plane's native VR bar).
+
+Therefore, managed chrome (both Layer 2 `ImGui::WindowChrome` and Layer 3 `contrib/` glue) **must** follow this exact predicate:
+
+- **Render Row 1 (`[X]`, `[⚙]`, Title):** whenever `IsSelfDecorated() && !IsPoppedOut()` (i.e. **both** in-sim 2D **and** VR -- never gate Row 1 on `IsInsideSim()`, or VR users lose `[X]` and cannot close the window!).
+- **Omit in VR (`!IsInVR()`):** hide the `[Pop-Out]` / `[Pop-In]` button and skip 2D `SetWindowDragArea(...)` (call `ClearWindowDragArea()` in VR; X-Plane handles 3D VR quad grabbing natively).
+- **Popup focus gate in VR:** gate `!IsWindowInFront()` auto-close on Level-2 Configurator popovers with `!IsInVR()` so VR pointer/focus behavior cannot prematurely dismiss an open Configurator.
 
 ---
 
@@ -222,6 +232,7 @@ Fixed-`1.0x` chrome exposes `CalcChromeMinWidth(config)` so each window owner ca
 5. **Popped-out resize detection:** Live geometry vs. `(mLastAppliedW, mLastAppliedH)` comparison in `updateImgui()`.
 6. **Canonical Level-1 Zoom placement:** Top-Left of Row 2 (nearest the default `TopLeft` anchor).
 7. **Glass Opacity vs. Opaque Saturation:** Two independent floats sharing one slider slot, preserving user settings cleanly across every `Glass` and `Pop-Out`/`Pop-In` transition.
+8. **VR `SelfDecorated` Chrome Invariant:** Always render Row 1 (`[X]`, `[⚙]`, Title) when `IsSelfDecorated() && !IsPoppedOut()` (including VR); omit only `[Pop-Out]` and 2D `SetWindowDragArea(...)` in VR, and gate `!IsWindowInFront()` popup auto-close with `!IsInVR()`.
 
 ### Phased Rollout
 
