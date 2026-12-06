@@ -1631,8 +1631,9 @@ ImgWindow::updateImgui()
             }
 #ifdef IMGUI_V190_REFACTOR
             io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
             io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
         }
     }
 
@@ -1662,19 +1663,27 @@ ImgWindow::updateImgui()
             }
 #ifdef IMGUI_V190_REFACTOR
             io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
             io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
         }
     } else {
         // In VR, XPLMGetMouseLocationGlobal() only reports 2D desktop coordinates; X-Plane
         // polls HandleCursorFuncCB while the 3D controller ray intersects this window and
         // stops calling it as soon as the laser leaves. Expire stale VR hover coordinates
-        // after a short dual grace window (frames + seconds) while no trigger/button is held.
+        // after a short dual grace window (frames + seconds) while no trigger/button is held
+        // and no trickled input events are pending.
         if (!IsEffectiveImgCursorEnabled() && bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
+        bool hasPendingInputEvents = false;
+#ifdef IMGUI_V190_REFACTOR
+        if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+            hasPendingInputEvents = !ctx->InputEventsQueue.empty();
+        }
+#endif
         const bool anyButtonDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
-        if (anyButtonDown) {
+        if (anyButtonDown || hasPendingInputEvents) {
             mVrCursorIdleFrames = 0;
             mVrCursorIdleSec    = 0.0f;
         } else if (mVrCursorActive) {
@@ -1687,8 +1696,9 @@ ImgWindow::updateImgui()
                 }
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
                 io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
             }
         }
     }
@@ -1858,7 +1868,13 @@ ImgWindow::updateImgui()
 #endif /* IMGUI_V190_REFACTOR */
 
     bool wantFocus = io.WantTextInput || bExplicitKeyboardFocus || (bCaptureKeyboardOnMouseFocus && bHasMouseFocus);
-    const bool anyMouseDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
+    bool hasPendingInput = false;
+#ifdef IMGUI_V190_REFACTOR
+    if (ImGuiContext* ctx = ImGui::GetCurrentContext()) {
+        hasPendingInput = !ctx->InputEventsQueue.empty();
+    }
+#endif
+    const bool anyMouseDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2] || hasPendingInput;
     if (wantFocus && !hasKeyboardFocus) {
         XPLMTakeKeyboardFocus(mWindowID);
     }
@@ -1951,15 +1967,17 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
-                io.MousePos = ImVec2(localPosX, localPosY);
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(localPosX, localPosY);
-#endif
+#else
+                io.MousePos = ImVec2(localPosX, localPosY);
                 io.MouseDown[button] = true;
+#endif
             } else {
-                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#else
+                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
             }
 
@@ -2009,9 +2027,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 SetWindowGeometry(mLeft, mTop, mRight, mBottom);
                 // now that the window has moved under the mouse we need to update relative mouse pos
                 if (!(button == 0 && dragWhat.isResize())) {
-                    translateToImguiSpace(x, y, io.MousePos.x, io.MousePos.y);
+                    float updatedX = -FLT_MAX, updatedY = -FLT_MAX;
+                    translateToImguiSpace(x, y, updatedX, updatedY);
 #ifdef IMGUI_V190_REFACTOR
-                    io.AddMousePosEvent(io.MousePos.x, io.MousePos.y);
+                    io.AddMousePosEvent(updatedX, updatedY);
+#else
+                    io.MousePos = ImVec2(updatedX, updatedY);
 #endif
                 }
                 // Update the last handled position
@@ -2058,16 +2079,28 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
-                io.MousePos = ImVec2(localPosX, localPosY);
 #ifdef IMGUI_V190_REFACTOR
+                // In VR, hand-controller (wand) clicks often arrive without prior frame hover on the
+                // target item. Marking unhovered VR clicks as TouchScreen activates ImGui's built-in
+                // #2702 input-queue trickling (Frame N hovers -> latches HoveredIdPreviousFrame;
+                // Frame N+1 fires MouseDown) so AllowOverlap|PressedOnClick widgets (e.g. Tabs)
+                // respond on Click #1.
+                const bool vrNoPriorHover = IsInVR() && (
+                    io.MousePos.x <= -FLT_MAX * 0.5f ||
+                    std::fabs(io.MousePos.x - localPosX) > 2.0f ||
+                    std::fabs(io.MousePos.y - localPosY) > 2.0f);
+                io.AddMouseSourceEvent(vrNoPriorHover ? ImGuiMouseSource_TouchScreen : ImGuiMouseSource_Mouse);
                 io.AddMousePosEvent(localPosX, localPosY);
                 io.AddMouseButtonEvent(button, true);
-#endif
+#else
+                io.MousePos = ImVec2(localPosX, localPosY);
                 io.MouseDown[button] = true;
+#endif
             } else {
-                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#else
+                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
             }
             break;
@@ -2079,18 +2112,23 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
-                io.MousePos = ImVec2(localPosX, localPosY);
 #ifdef IMGUI_V190_REFACTOR
+                io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
                 io.AddMousePosEvent(localPosX, localPosY);
                 io.AddMouseButtonEvent(button, false);
+#else
+                io.MousePos = ImVec2(localPosX, localPosY);
+                io.MouseDown[button] = false;
 #endif
             } else {
-                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #ifdef IMGUI_V190_REFACTOR
+                io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#else
+                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+                io.MouseDown[button] = false;
 #endif
             }
-            io.MouseDown[button] = false;
             if (button == 0 || !dragWhat.isResize()) {
                 lastMouseDragX = lastMouseDragY = -1;
                 dragWhat.clear();
@@ -2137,8 +2175,9 @@ ImgWindow::HandleKeyFuncCB(
         thisWindow->bLastKeyboardFocused = 0;
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         io.AddFocusEvent(false); // tell ImGui it lost focus
-#endif /* IMGUI_V190_REFACTOR */
+#else
         io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif /* IMGUI_V190_REFACTOR */
         if (ImGui::GetCurrentContext()) {
             // Clear any active ID, to prevent ImGui from thinking it still has focus:
             ImGui::ClearActiveID();
@@ -2271,8 +2310,9 @@ ImgWindow::HandleCursorFuncCB(
         }
 #ifdef IMGUI_V190_REFACTOR
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
         io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
         return xplm_CursorDefault;
     }
 
@@ -2287,8 +2327,9 @@ ImgWindow::HandleCursorFuncCB(
         }
 #ifdef IMGUI_V190_REFACTOR
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
         io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
         return xplm_CursorDefault;
     }
 
@@ -2302,8 +2343,9 @@ ImgWindow::HandleCursorFuncCB(
         io.MouseDrawCursor = false;
 #ifdef IMGUI_V190_REFACTOR
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
         io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
         return xplm_CursorDefault;
     }
 
@@ -2311,9 +2353,11 @@ ImgWindow::HandleCursorFuncCB(
         thisWindow->ResetVrCursorWatchdog(true);
     }
 #ifdef IMGUI_V190_REFACTOR
+    io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
     io.AddMousePosEvent(outX, outY);
-#endif
+#else
     io.MousePos = ImVec2(outX, outY);
+#endif
 
     if (!thisWindow->IsEffectiveImgCursorEnabled() || !isAppForeground) {
         // Defer to XPLM's default hardware cursor when dynamic ImGui cursors are disabled
@@ -2354,8 +2398,9 @@ ImgWindow::HandleMouseWheelFuncCB(
     }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMousePosEvent(outX, outY);
-#endif
+#else
     io.MousePos = ImVec2(outX, outY);
+#endif
 
     if (wheel != 0 && wheel != 1) {
         return 1;
@@ -2440,8 +2485,9 @@ ImgWindow::SetVisible(bool inIsVisible)
         }
 #ifdef IMGUI_V190_REFACTOR
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-#endif
+#else
         io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
         if (prevContext && prevContext != mImGuiContext) {
             ImGui::SetCurrentContext(prevContext);
         }
