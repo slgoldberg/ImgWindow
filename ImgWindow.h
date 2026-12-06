@@ -746,6 +746,8 @@ private:
 
     bool IsEffectiveImgCursorEnabled() const;
 
+    void ResetVrCursorWatchdog(bool active = false);
+
 
     int HandleMouseClickGeneric(
         int x, int y,
@@ -832,6 +834,12 @@ private:
     /** Last (processed) mouse drag pos while moving/resizing */
     int lastMouseDragX  = -1;
     int lastMouseDragY  = -1;
+
+    /** VR cursor-leave watchdog (XPLM stops invoking HandleCursorFuncCB when VR ray exits window) */
+    bool  mWasInVR            = false;
+    bool  mVrCursorActive     = false;
+    int   mVrCursorIdleFrames = 0;
+    float mVrCursorIdleSec    = 0.0f;
 
 #ifdef IMGUI_V190_REFACTOR
 private:

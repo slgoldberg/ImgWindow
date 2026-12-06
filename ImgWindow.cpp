@@ -1620,7 +1620,22 @@ ImgWindow::updateImgui()
     // Audit mouse cursor position and invalidate if cursor has left the window content area.
     // This prevents "phantom stuck cursors" when the mouse exits into the sim, and cleanly
     // invalidates hover states on blur or Alt-Tab.
-    if (!IsInVR()) {
+    const bool inVR = IsInVR();
+    if (inVR != mWasInVR) {
+        mWasInVR = inVR;
+        ResetVrCursorWatchdog(false);
+        if (inVR) {
+            if (bUseImgCursors) {
+                io.MouseDrawCursor = false;
+            }
+#ifdef IMGUI_V190_REFACTOR
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#endif
+            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+        }
+    }
+
+    if (!inVR) {
         int mouseX = 0, mouseY = 0;
 #if defined(XPLM300)
         XPLMGetMouseLocationGlobal(&mouseX, &mouseY);
@@ -1648,6 +1663,32 @@ ImgWindow::updateImgui()
             io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 #endif
             io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+        }
+    } else {
+        // In VR, XPLMGetMouseLocationGlobal() only reports 2D desktop coordinates; X-Plane
+        // polls HandleCursorFuncCB while the 3D controller ray intersects this window and
+        // stops calling it as soon as the laser leaves. Expire stale VR hover coordinates
+        // after a short dual grace window (frames + seconds) while no trigger/button is held.
+        if (!IsEffectiveImgCursorEnabled() && bUseImgCursors) {
+            io.MouseDrawCursor = false;
+        }
+        const bool anyButtonDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
+        if (anyButtonDown) {
+            mVrCursorIdleFrames = 0;
+            mVrCursorIdleSec    = 0.0f;
+        } else if (mVrCursorActive) {
+            ++mVrCursorIdleFrames;
+            mVrCursorIdleSec += io.DeltaTime;
+            if (mVrCursorIdleFrames >= 3 && mVrCursorIdleSec >= 0.08f) {
+                ResetVrCursorWatchdog(false);
+                if (bUseImgCursors) {
+                    io.MouseDrawCursor = false;
+                }
+#ifdef IMGUI_V190_REFACTOR
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#endif
+                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+            }
         }
     }
 
@@ -1896,6 +1937,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
 
         case xplm_MouseDrag:
             if (!(button == 0 && dragWhat.isResize())) {
+                if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
+                    ResetVrCursorWatchdog(true);
+                }
                 io.MousePos = ImVec2(localPosX, localPosY);
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(localPosX, localPosY);
@@ -2000,6 +2044,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             // (We intentionally still pass dragWhat.wnd through so right-click context menus and
             // interactive buttons inside SetWindowDragArea header bars continue working normally.)
             if (!(button == 0 && dragWhat.isResize())) {
+                if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
+                    ResetVrCursorWatchdog(true);
+                }
                 io.MousePos = ImVec2(localPosX, localPosY);
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(localPosX, localPosY);
@@ -2018,6 +2065,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
         {
             const bool wasResize = (button == 0 && dragWhat.isResize());
             if (!wasResize) {
+                if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
+                    ResetVrCursorWatchdog(true);
+                }
                 io.MousePos = ImVec2(localPosX, localPosY);
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMousePosEvent(localPosX, localPosY);
@@ -2063,6 +2113,7 @@ ImgWindow::HandleKeyFuncCB(
     if (blosingFocus) {
         thisWindow->bHasMouseFocus = false;
         thisWindow->bExplicitKeyboardFocus = false;
+        thisWindow->ResetVrCursorWatchdog(false);
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -2197,6 +2248,7 @@ ImgWindow::HandleCursorFuncCB(
     // also invalidate hover coordinates unless the window opted in via SetAllowBackgroundHover(true).
     const bool isAppForeground = IsHostAppForeground();
     if (!isAppForeground && !thisWindow->bAllowBackgroundHover) {
+        thisWindow->ResetVrCursorWatchdog(false);
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -2212,6 +2264,7 @@ ImgWindow::HandleCursorFuncCB(
 
     // If coordinates fall outside the window's client bounds, invalidate mouse and release cursor:
     if (outX == -FLT_MAX || outY == -FLT_MAX) {
+        thisWindow->ResetVrCursorWatchdog(false);
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -2227,6 +2280,7 @@ ImgWindow::HandleCursorFuncCB(
     // hovering the border never queues inside-window coordinates onto edge scrollbars).
     if (thisWindow->IsInSelfResizeBorder(x, y))
     {
+        thisWindow->ResetVrCursorWatchdog(false);
         // Defer to XPLM's resize cursor when inside the XPLM-managed resize grab regions:
         io.MouseDrawCursor = false;
 #ifdef IMGUI_V190_REFACTOR
@@ -2236,6 +2290,9 @@ ImgWindow::HandleCursorFuncCB(
         return xplm_CursorDefault;
     }
 
+    if (thisWindow->IsInVR()) {
+        thisWindow->ResetVrCursorWatchdog(true);
+    }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMousePosEvent(outX, outY);
 #endif
@@ -2274,6 +2331,9 @@ ImgWindow::HandleMouseWheelFuncCB(
 
     float outX, outY;
     thisWindow->translateToImguiSpace(x, y, outX, outY);
+    if (thisWindow->IsInVR() && outX != -FLT_MAX && outY != -FLT_MAX) {
+        thisWindow->ResetVrCursorWatchdog(true);
+    }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMousePosEvent(outX, outY);
 #endif
@@ -2330,6 +2390,7 @@ ImgWindow::SetVisible(bool inIsVisible)
         }
     } else {
         // Invalidate mouse cursor and position when hiding window
+        ResetVrCursorWatchdog(false);
         ImGuiContext* prevContext = ImGui::GetCurrentContext();
         ImGui::SetCurrentContext(mImGuiContext);
         ImGuiIO& io = ImGui::GetIO();
@@ -2490,6 +2551,14 @@ ImgWindow::IsEffectiveImgCursorEnabled() const
         return false;
     }
     return true;
+}
+
+void
+ImgWindow::ResetVrCursorWatchdog(bool active)
+{
+    mVrCursorActive     = active;
+    mVrCursorIdleFrames = 0;
+    mVrCursorIdleSec    = 0.0f;
 }
 
 ImTextureID ImgWindow::CreateTexture(const unsigned char* pixels, int width, int height) {
