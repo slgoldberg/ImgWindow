@@ -1857,13 +1857,23 @@ ImgWindow::updateImgui()
 #endif /* IMGUI_V190_REFACTOR */
 
     bool wantFocus = io.WantTextInput || bExplicitKeyboardFocus || (bCaptureKeyboardOnMouseFocus && bHasMouseFocus);
+    const bool anyMouseDown = io.MouseDown[0] || io.MouseDown[1] || io.MouseDown[2];
     if (wantFocus && !hasKeyboardFocus) {
         XPLMTakeKeyboardFocus(mWindowID);
     }
-    else if (!wantFocus && hasKeyboardFocus) {
+    else if (!wantFocus && hasKeyboardFocus && !anyMouseDown) {
+        // Voluntary self-release (e.g. InputText finished while user stays inside this window).
+        // Defer while any mouse button is held so an in-progress click completes cleanly, and
+        // guard HandleKeyFuncCB(blosingFocus=1) so we don't nuke ActiveId/MousePos or emit a
+        // bogus AppFocusLost (ClearInputMouse) event.
+        mSelfReleasingKeyboardFocus = true;
         XPLMTakeKeyboardFocus(nullptr);
+        mSelfReleasingKeyboardFocus = false;
+#ifdef IMGUI_V190_REFACTOR
+        bLastKeyboardFocused = 0;
+        io.ClearInputKeys(); // clear only keyboard keys (e.g. Enter/Esc), preserving mouse state
+#else
         // reset keysdown otherwise we'll think any keys used to defocus the keyboard are still down!
-#ifndef IMGUI_V190_REFACTOR
         for (auto &key : io.KeysDown) {
             key = false;
         }
@@ -2111,6 +2121,11 @@ ImgWindow::HandleKeyFuncCB(
     // Loosing focus? That's not exactly something ImGui allows us to do...
     // we try convincing ImGui to let it go by sending an [Esc] key for the legacy version, or by sending a focus-lost event for the modern version.
     if (blosingFocus) {
+        if (thisWindow->mSelfReleasingKeyboardFocus) {
+            // Voluntary release after InputText finished -- user is still interacting inside this window.
+            // Preserve MousePos, ActiveId, bHasMouseFocus, and VR hover state; do not queue AppFocusLost.
+            return;
+        }
         thisWindow->bHasMouseFocus = false;
         thisWindow->bExplicitKeyboardFocus = false;
         thisWindow->ResetVrCursorWatchdog(false);
@@ -2118,6 +2133,7 @@ ImgWindow::HandleKeyFuncCB(
             io.MouseDrawCursor = false;
         }
 #ifdef IMGUI_V190_REFACTOR
+        thisWindow->bLastKeyboardFocused = 0;
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
         io.AddFocusEvent(false); // tell ImGui it lost focus
 #endif /* IMGUI_V190_REFACTOR */

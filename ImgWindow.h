@@ -841,6 +841,9 @@ private:
     int   mVrCursorIdleFrames = 0;
     float mVrCursorIdleSec    = 0.0f;
 
+    /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
+    bool  mSelfReleasingKeyboardFocus = false;
+
 #ifdef IMGUI_V190_REFACTOR
 private:
     int bLastKeyboardFocused = 0;  // last known keyboard focus state from XPLMHasKeyboardFocus
