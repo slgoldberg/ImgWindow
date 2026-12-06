@@ -38,4 +38,25 @@ namespace ImgWindowImGeeBridge {
     static AutoWireDynamicCursors s_AutoWireDynamicCursors;
 } // namespace ImgWindowImGeeBridge
 #endif
+
+// Automatically synchronize ImGee's TimedTooltip window-moving suppression with
+// ImgWindow::GetCurrentBuildingWindow()->IsWindowMoving() ((bool)dragWhat)
+// whenever both headers are present in a translation unit (zero coupling in core ImgWindow).
+#if defined(IMGWINDOW_H) && defined(IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED) && !defined(IMGWINDOW_TOOLTIP_MOVING_AUTOWIRED)
+#define IMGWINDOW_TOOLTIP_MOVING_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    inline bool QueryCurrentImgWindowMoving() {
+        ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
+        return (w != nullptr && w->IsWindowMoving());
+    }
+    struct AutoWireTooltipWindowMoving {
+        AutoWireTooltipWindowMoving() {
+            if (ImGui::TimedTooltip::GetHostWindowMovingCallback() == nullptr) {
+                ImGui::TimedTooltip::SetHostWindowMovingCallback(&QueryCurrentImgWindowMoving);
+            }
+        }
+    };
+    static AutoWireTooltipWindowMoving s_AutoWireTooltipWindowMoving;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif // IMGUI_CONTRIB_IMGEE_H

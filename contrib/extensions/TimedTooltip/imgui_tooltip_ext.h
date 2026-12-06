@@ -7,4 +7,22 @@
   #endif
 #endif
 #include "../../ImGee/extensions/TimedTooltip/imgui_tooltip_ext.h"
+
+#if defined(IMGWINDOW_H) && defined(IMGEE_TIMED_TOOLTIP_MOVING_CALLBACK_DEFINED) && !defined(IMGWINDOW_TOOLTIP_MOVING_AUTOWIRED)
+#define IMGWINDOW_TOOLTIP_MOVING_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    inline bool QueryCurrentImgWindowMoving() {
+        ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
+        return (w != nullptr && w->IsWindowMoving());
+    }
+    struct AutoWireTooltipWindowMoving {
+        AutoWireTooltipWindowMoving() {
+            if (ImGui::TimedTooltip::GetHostWindowMovingCallback() == nullptr) {
+                ImGui::TimedTooltip::SetHostWindowMovingCallback(&QueryCurrentImgWindowMoving);
+            }
+        }
+    };
+    static AutoWireTooltipWindowMoving s_AutoWireTooltipWindowMoving;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif
