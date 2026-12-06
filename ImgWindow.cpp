@@ -309,6 +309,7 @@ int ImgWindow::sBlankoutUntilCycle = 0;
 int ImgWindow::sTopMenuBarMargin = ImgWindow::kDefaultTopMenuBarMargin;
 int ImgWindow::sSystemTitleBarHeight = ImgWindow::kDefaultSystemTitleBarHeight;
 bool ImgWindow::sSpanMonitorsForCentering = false;
+float ImgWindow::sDefaultVrWheelRepeatInterval = ImgWindow::kDefaultVrWheelRepeatInterval;
 
 // Tracks textures pending destruction and the cycle they were queued
 static std::vector<std::pair<ImTextureID, int>> s_TexturesPendingDestruction;
@@ -2347,23 +2348,47 @@ ImgWindow::HandleMouseWheelFuncCB(
 
     float outX, outY;
     thisWindow->translateToImguiSpace(x, y, outX, outY);
-    if (thisWindow->IsInVR() && outX != -FLT_MAX && outY != -FLT_MAX) {
+    const bool inVR = thisWindow->IsInVR();
+    if (inVR && outX != -FLT_MAX && outY != -FLT_MAX) {
         thisWindow->ResetVrCursorWatchdog(true);
     }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMousePosEvent(outX, outY);
 #endif
     io.MousePos = ImVec2(outX, outY);
-    switch (wheel) {
-    case 0:
-        io.MouseWheel += static_cast<float>(clicks);
-        break;
-    case 1:
-        io.MouseWheelH += static_cast<float>(clicks);
-        break;
-    default:
-        // unknown wheel
-        break;
+
+    if (wheel != 0 && wheel != 1) {
+        return 1;
+    }
+
+    float delta = static_cast<float>(clicks);
+    if (inVR) {
+        const float interval = (thisWindow->mVrWheelRepeatInterval >= 0.0f)
+            ? thisWindow->mVrWheelRepeatInterval
+            : sDefaultVrWheelRepeatInterval;
+        if (interval > 0.0f) {
+            if (clicks == 0) {
+                return 1;
+            }
+            const int dir = (clicks > 0) ? 1 : -1;
+            const float now = XPLMGetElapsedTime();
+            const float lastTime = thisWindow->mLastVrWheelTime[wheel];
+            const bool dirChanged = (dir != thisWindow->mLastVrWheelDir[wheel]);
+            const bool elapsedOk  = (lastTime < 0.0f) || (now < lastTime) || ((now - lastTime) >= interval);
+            if (!dirChanged && !elapsedOk) {
+                // Consume intermediate VR thumbstick repeat frame without leaking to cockpit
+                return 1;
+            }
+            thisWindow->mLastVrWheelTime[wheel] = now;
+            thisWindow->mLastVrWheelDir[wheel]  = dir;
+            delta = static_cast<float>(dir);
+        }
+    }
+
+    if (wheel == 0) {
+        io.MouseWheel += delta;
+    } else {
+        io.MouseWheelH += delta;
     }
     return 1;
 }
@@ -2570,11 +2595,41 @@ ImgWindow::IsEffectiveImgCursorEnabled() const
 }
 
 void
+ImgWindow::SetDefaultVrWheelRepeatInterval(float inSeconds)
+{
+    sDefaultVrWheelRepeatInterval = (inSeconds > 0.0f) ? inSeconds : 0.0f;
+}
+
+float
+ImgWindow::GetDefaultVrWheelRepeatInterval()
+{
+    return sDefaultVrWheelRepeatInterval;
+}
+
+void
+ImgWindow::SetVrWheelRepeatInterval(float inSeconds)
+{
+    mVrWheelRepeatInterval = inSeconds;
+}
+
+float
+ImgWindow::GetVrWheelRepeatInterval() const
+{
+    return mVrWheelRepeatInterval;
+}
+
+void
 ImgWindow::ResetVrCursorWatchdog(bool active)
 {
     mVrCursorActive     = active;
     mVrCursorIdleFrames = 0;
     mVrCursorIdleSec    = 0.0f;
+    if (!active) {
+        mLastVrWheelTime[0] = -1.0f;
+        mLastVrWheelTime[1] = -1.0f;
+        mLastVrWheelDir[0]  = 0;
+        mLastVrWheelDir[1]  = 0;
+    }
 }
 
 ImTextureID ImgWindow::CreateTexture(const unsigned char* pixels, int width, int height) {

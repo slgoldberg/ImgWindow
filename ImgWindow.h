@@ -535,6 +535,20 @@ public:
     static void SetDynamicCursorQueryCallback(DynamicCursorQueryFn fn);
     static DynamicCursorQueryFn GetDynamicCursorQueryCallback();
 
+    /** Default minimum interval (in seconds) between emitted VR thumbstick wheel
+     *  notches across all ImgWindow instances (default: 0.15s, ~6.7 notches/sec).
+     *  Values <= 0.0f disable VR wheel cadence gating globally.
+     *  Has no effect on 2D desktop mouse wheels or trackpads. */
+    static constexpr float kDefaultVrWheelRepeatInterval = 0.15f;
+    static void SetDefaultVrWheelRepeatInterval(float inSeconds);
+    static float GetDefaultVrWheelRepeatInterval();
+
+    /** Per-window override for the VR thumbstick wheel repeat interval (in seconds).
+     *  Pass < 0.0f (default) to inherit GetDefaultVrWheelRepeatInterval(), or 0.0f to
+     *  disable VR wheel cadence gating for this window. */
+    void SetVrWheelRepeatInterval(float inSeconds);
+    float GetVrWheelRepeatInterval() const;
+
     // -----------------------------------------------------------------------
     // DEPRECATED ALIASES (Retained for API backwards compatibility for now)
     // -----------------------------------------------------------------------
@@ -825,6 +839,9 @@ private:
     /** Whether centering and clamping span all monitors as a combined virtual desktop */
     static bool sSpanMonitorsForCentering;
 
+    /** Default minimum interval (seconds) between VR thumbstick wheel notches */
+    static float sDefaultVrWheelRepeatInterval;
+
     /** Window drag area in ImGui coordinates (0,0 is top/left corner) */
     int dragLeft    = -1;
     int dragTop     = -1;
@@ -840,6 +857,11 @@ private:
     bool  mVrCursorActive     = false;
     int   mVrCursorIdleFrames = 0;
     float mVrCursorIdleSec    = 0.0f;
+
+    /** VR thumbstick wheel cadence gate (per axis: 0 = Y, 1 = X; < 0.0f inherits global default) */
+    float mVrWheelRepeatInterval = -1.0f;
+    float mLastVrWheelTime[2]    = { -1.0f, -1.0f };
+    int   mLastVrWheelDir[2]     = { 0, 0 };
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;
