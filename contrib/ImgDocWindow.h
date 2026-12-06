@@ -340,8 +340,9 @@ protected:
         if ((!cfg.externalPdfPath || cfg.externalPdfPath[0] == '\0') && !mPdfPath.empty()) {
             cfg.externalPdfPath = mPdfPath.c_str();
         }
-        cfg.isPoppedOut        = IsPoppedOut();
-        cfg.isInVr             = IsInVR();
+        cfg.isPoppedOut         = IsPoppedOut();
+        cfg.isInVr              = IsInVR();
+        cfg.showPopOutButton    = mConfig.showPopOutButton && !cfg.isInVr;
         cfg.showOpacityControls = mConfig.showOpacityControls && IsSelfDecorated();
         cfg.userData           = this;
 
