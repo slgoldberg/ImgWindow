@@ -326,8 +326,26 @@ protected:
             }
         }
 
-        // 1. Optional Top Avionics Glass Drag Handle (Self-Decorated In-Sim Mode)
-        updateSelfDecoratedDragGrip();
+        // 1. Canonical full-width Row-1 title/drag bar when self-decorated and not popped out
+        //    (both 2D in-sim and VR; native OS titlebar owns Row 1 when popped out).
+        const bool isPoppedOut       = IsPoppedOut();
+        const bool isInVr            = IsInVR();
+        const bool isSelfDecor       = IsSelfDecorated();
+        const bool isSelfResizable2D = IsInsideSim() && (GetWindowDecoration() == xplm_WindowDecorationSelfDecoratedResizable);
+        const bool showCanonicalRow1 = mEnableTopDragGrip && isSelfDecor && !isPoppedOut;
+
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float padX   = isSelfResizable2D ? 16.0f : (showCanonicalRow1 ? (std::max)(8.0f, style.WindowPadding.x) : 0.0f);
+        const float padBot = isSelfResizable2D ? (mConfig.showFooterCloseButton ? 16.0f : 3.0f) : 0.0f;
+
+        float contentTopY = isSelfResizable2D ? 10.0f : 0.0f;
+        if (showCanonicalRow1) {
+            contentTopY = renderCanonicalTitleDragBar(padX, isSelfResizable2D, isInVr);
+            SetUnscaledChrome(0, kDefaultChromeH + 26);
+        } else {
+            ClearWindowDragArea();
+            SetUnscaledChrome(0, kDefaultChromeH);
+        }
 
         // 2. Sync live X-Plane host state into DocumentViewerConfig
         ImGui::DocumentViewerConfig cfg = mConfig;
@@ -340,11 +358,23 @@ protected:
         if ((!cfg.externalPdfPath || cfg.externalPdfPath[0] == '\0') && !mPdfPath.empty()) {
             cfg.externalPdfPath = mPdfPath.c_str();
         }
-        cfg.isPoppedOut         = IsPoppedOut();
-        cfg.isInVr              = IsInVR();
-        cfg.showPopOutButton    = mConfig.showPopOutButton && !cfg.isInVr;
-        cfg.showOpacityControls = mConfig.showOpacityControls && IsSelfDecorated();
-        cfg.userData           = this;
+        cfg.isPoppedOut         = isPoppedOut;
+        cfg.isInVr              = isInVr;
+        cfg.showOpacityControls = mConfig.showOpacityControls && isSelfDecor;
+        if (showCanonicalRow1) {
+            // Canonical Row 1 already renders [X], centered Title, and [Pop-Out] (2D only).
+            cfg.showTitle        = false;
+            cfg.showCloseButton  = false;
+            cfg.showPopOutButton = false;
+        } else if (isPoppedOut) {
+            // Native OS titlebar owns Title and [X]; surface [Pop-In] on the right of the control row.
+            cfg.showTitle        = false;
+            cfg.showCloseButton  = false;
+            cfg.showPopOutButton = mConfig.showPopOutButton;
+        } else {
+            cfg.showPopOutButton = mConfig.showPopOutButton && !isInVr;
+        }
+        cfg.userData            = this;
 
         cfg.onZoomChanged         = &ImgDocWindow::cbZoomChanged;
         cfg.onFitRequested        = &ImgDocWindow::cbFitRequested;
@@ -357,22 +387,18 @@ protected:
         cfg.onOpacityChanged      = &ImgDocWindow::cbOpacityChanged;
         cfg.onThemeChanged        = &ImgDocWindow::cbThemeChanged;
 
-        // 3. Inset inside X-Plane's 15px self-resize grab border on left/right when in-sim & self-resizable
-        //    so [X], Theme combo, and vertical scrollbar stay 100% clickable, while letting the read-only
-        //    footer text sit snugly in the bottom gutter without dead space underneath it.
+        // 3. Position DocumentViewer cleanly below Row 1 (and inset inside X-Plane's 15px
+        //    self-resize border on left/right in 2D in-sim so controls stay 100% clickable).
         ImVec2 viewerSize(0.0f, 0.0f);
-        if (IsInsideSim() && GetWindowDecoration() == xplm_WindowDecorationSelfDecoratedResizable) {
-            const float padX   = 16.0f;
-            const float padTop = 10.0f;
-            const float padBot = cfg.showFooterCloseButton ? 16.0f : 3.0f;
+        if (showCanonicalRow1 || isSelfResizable2D) {
             const ImVec2 winSz = ImGui::GetWindowSize();
-            ImGui::SetCursorPos(ImVec2(padX, padTop));
+            ImGui::SetCursorPos(ImVec2(padX, contentTopY));
             viewerSize = ImVec2(
                 (std::max)(64.0f, winSz.x - padX * 2.0f),
-                (std::max)(64.0f, winSz.y - padTop - padBot));
+                (std::max)(64.0f, winSz.y - contentTopY - padBot));
         }
 
-        // 4. Render composite 2-row header + Nx zoomed Markdown viewport + 1.0x footer
+        // 4. Render composite left-Zoom header + Nx zoomed Markdown viewport + 1.0x footer
         ImGui::DocumentViewer(
             "##img_doc_window_viewer",
             mMarkdownText.c_str(),
@@ -429,66 +455,157 @@ private:
         return ImGui::GetCurrentContext();
     }
 
-    void updateSelfDecoratedDragGrip()
+    float renderCanonicalTitleDragBar(float padX, bool isSelfResizable2D, bool inVR)
     {
-        if (!mEnableTopDragGrip || !IsSelfDecorated() || IsPoppedOut() || IsInVR()) {
+        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+
+        const ImGuiStyle& style  = ImGui::GetStyle();
+        const ImVec2      winPos = ImGui::GetWindowPos();
+        const ImVec2      winSz  = ImGui::GetWindowSize();
+        ImDrawList*       dl     = ImGui::GetWindowDrawList();
+
+        const ImVec4 winBg     = style.Colors[ImGuiCol_WindowBg];
+        const bool   isLightBg = (winBg.x * 0.299f + winBg.y * 0.587f + winBg.z * 0.114f) > 0.55f;
+
+        // Start at y = 8 on SelfDecoratedResizable 2D windows so y = 0..5 stays reserved for
+        // X-Plane's top self-resize grab strip; compact 20px bar height matches FWL/RFC Row 1.
+        const float topBarY  = isSelfResizable2D ? 8.0f : (std::max)(6.0f, style.WindowPadding.y * 0.75f);
+        const float barItemH = 20.0f;
+        const float closeW   = 22.0f;
+        const bool  showClose  = mConfig.showCloseButton;
+        const bool  showPopOut = mConfig.showPopOutButton && !inVR;
+        const float leftBtnsW  = showClose ? closeW : 0.0f;
+        const float popW       = showPopOut ? 22.0f : 0.0f;
+
+        // 1. Far-left [X] Close button (rendered in both 2D in-sim and VR)
+        if (showClose) {
+            ImGui::SetCursorPos(ImVec2(padX, topBarY));
+            ImGui::PushStyleColor(ImGuiCol_Button, isLightBg ? ImVec4(0.76f, 0.78f, 0.82f, 0.55f) : ImVec4(0.32f, 0.34f, 0.38f, 0.38f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.24f, 0.24f, 0.92f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.65f, 0.16f, 0.16f, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 1.0f));
+            const bool closeClicked = ImGui::Button("##img_doc_row1_close", ImVec2(closeW, barItemH));
+            const bool closeHovered = ImGui::IsItemHovered();
+            const ImVec2 cMin = ImGui::GetItemRectMin();
+            const ImVec2 cMax = ImGui::GetItemRectMax();
+            const ImU32  cCol = closeHovered ? IM_COL32(255, 255, 255, 255) : ImGui::GetColorU32(ImGuiCol_Text);
+            ImGui::DocViewerDetail::DrawToolbarGlyph(
+                dl,
+                ImVec2(0.5f * (cMin.x + cMax.x), 0.5f * (cMin.y + cMax.y)),
+                ImGui::GetFontSize() * 0.82f,
+                cCol,
+                ImGui::DocViewerDetail::ToolbarGlyph_Close);
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(3);
+            if (closeHovered) {
+                ImGui::DocViewerDetail::SetToolbarCursor(mState, ImGuiMouseCursor_Hand);
+            }
+            ImGui::DocViewerDetail::ShowDelayedTip(
+                ImGui::DocViewerDetail::GetItemIDCompat(),
+                closeHovered,
+                "Close window.");
+            if (closeClicked) {
+                cbCloseRequested(this);
+            }
+        }
+
+        // 2. Far-right [Pop-Out] button (2D in-sim only -- hidden in VR)
+        if (showPopOut) {
+            const float popX = (std::max)(padX + leftBtnsW + 24.0f, winSz.x - padX - popW);
+            ImGui::SetCursorPos(ImVec2(popX, topBarY));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+            const bool popClicked = ImGui::Button("##img_doc_row1_popout", ImVec2(popW, barItemH));
+            const bool popHovered = ImGui::IsItemHovered();
+            const ImVec2 pMin = ImGui::GetItemRectMin();
+            const ImVec2 pMax = ImGui::GetItemRectMax();
+            const ImU32  pCol = popHovered ? IM_COL32(255, 255, 255, 255) : ImGui::GetColorU32(ImGuiCol_Text);
+            ImGui::DocViewerDetail::DrawToolbarGlyph(
+                dl,
+                ImVec2(0.5f * (pMin.x + pMax.x), 0.5f * (pMin.y + pMax.y)),
+                ImGui::GetFontSize() * 0.88f,
+                pCol,
+                ImGui::DocViewerDetail::ToolbarGlyph_PopOut);
+            ImGui::PopStyleVar();
+            if (popHovered) {
+                ImGui::DocViewerDetail::SetToolbarCursor(mState, ImGuiMouseCursor_Hand);
+            }
+            ImGui::DocViewerDetail::ShowDelayedTip(
+                ImGui::DocViewerDetail::GetItemIDCompat(),
+                popHovered,
+                "**Pop Out Window**\n\nDetach this manual into an independent desktop OS window.");
+            if (popClicked) {
+                cbPopOutToggled(true, this);
+            }
+        }
+
+        // 3. Full-width subtle drag strip + centered monospace Title
+        const int dragL = static_cast<int>(padX + (showClose ? (leftBtnsW + 6.0f) : 0.0f));
+        const int dragR = static_cast<int>((std::max)(
+            static_cast<float>(dragL + 24),
+            winSz.x - padX - (showPopOut ? (popW + 6.0f) : 0.0f)));
+        const int dragT = static_cast<int>(topBarY);
+        const int dragB = static_cast<int>(topBarY + barItemH);
+
+        if (!inVR) {
+            SetWindowDragArea(dragL, dragT, dragR, dragB);
+        } else {
             ClearWindowDragArea();
-            return;
         }
 
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float winW = ImGui::GetWindowWidth();
-        const float centerLocal = winW * 0.5f;
+        const ImVec2 stripMin(winPos.x + static_cast<float>(dragL), winPos.y + topBarY);
+        const ImVec2 stripMax(winPos.x + static_cast<float>(dragR), winPos.y + topBarY + barItemH);
+        const bool dragHovered = !inVR && ImGui::IsMouseHoveringRect(stripMin, stripMax) && !IsWindowMoving();
+        const bool dragActive  = !inVR && IsWindowMoving();
 
-        // Estimate Row 1 title right edge and Row 1 button suite left edge so the
-        // drag zone never overlaps interactive Row 1 buttons or the Zoom slider.
-        const std::string& ttl = !mDocTitle.empty() ? mDocTitle : std::string("Documentation");
-        const float titleEstW  = ImGui::CalcTextSize(ttl.c_str()).x + 34.0f;
-        const float minLeft    = 16.0f + titleEstW + 8.0f;
-        const float suiteEstW  = 324.0f + (mPdfPath.empty() ? 0.0f : 44.0f) + (mConfig.showVrButton ? 32.0f : 0.0f);
-        const float maxRight   = winW - suiteEstW - 16.0f - 8.0f;
+        const ImU32 trackCol = isLightBg
+            ? ((dragHovered || dragActive) ? IM_COL32(0, 0, 0, 26) : IM_COL32(0, 0, 0, 12))
+            : ((dragHovered || dragActive) ? IM_COL32(255, 255, 255, 18) : IM_COL32(255, 255, 255, 7));
+        dl->AddRectFilled(stripMin, stripMax, trackCol, 3.0f);
 
-        // Start at y = 6 so y = 0..5 stays reserved for X-Plane's top self-resize grab strip
-        int dragT = (GetWindowDecoration() == xplm_WindowDecorationSelfDecoratedResizable) ? 6 : 0;
-        int dragL = static_cast<int>(std::max(centerLocal - 56.0f, minLeft));
-        int dragR = static_cast<int>(std::min(centerLocal + 56.0f, maxRight));
-        int dragB = 24;
-
-        if (dragR - dragL < 28) {
-            // Narrow window fallback: thin top strip between resize border (y=6) and Row 1 (y=10)
-            dragL = static_cast<int>((std::max)(16.0f, style.WindowPadding.x));
-            dragR = static_cast<int>((std::max)(40.0f, winW - 16.0f));
-            dragB = 10;
+        const std::string barTitle = (mConfig.title && mConfig.title[0] != '\0')
+            ? std::string(mConfig.title)
+            : (!mDocTitle.empty()
+                ? mDocTitle
+                : (!mState._auto_doc_title.empty() ? mState._auto_doc_title : std::string("Documentation")));
+        if (!barTitle.empty()) {
+            bool pushedMono = false;
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+            if (ImFont* monoFont = ImGui::GetFont(ImGui::ImFontRole::Monospace)) {
+                ImGui::ImGeeCompat::PushFont(monoFont);
+                pushedMono = true;
+            }
+#endif
+            ImFont* drawFont = ImGui::GetFont();
+            const float fSz  = ImGui::GetFontSize();
+            const ImVec2 tSz = drawFont ? drawFont->CalcTextSizeA(fSz, FLT_MAX, 0.0f, barTitle.c_str())
+                                        : ImGui::CalcTextSize(barTitle.c_str());
+            const float midX = 0.5f * (stripMin.x + stripMax.x);
+            const float midY = 0.5f * (stripMin.y + stripMax.y);
+            const float tx   = (std::max)(stripMin.x + 8.0f, std::floor(midX - 0.5f * tSz.x));
+            const float ty   = std::floor(midY - 0.5f * tSz.y);
+            const ImVec4 textCol4 = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            const ImU32  tCol = ImGui::GetColorU32(ImVec4(
+                textCol4.x, textCol4.y, textCol4.z,
+                dragActive ? 0.96f : (dragHovered ? 0.92f : 0.85f)));
+            dl->PushClipRect(stripMin, stripMax, true);
+            dl->AddText(drawFont, fSz, ImVec2(tx, ty), tCol, barTitle.c_str());
+            dl->PopClipRect();
+            if (pushedMono) {
+                ImGui::PopFont();
+            }
         }
 
-        SetWindowDragArea(dragL, dragT, dragR, dragB);
-
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 winPos = ImGui::GetWindowPos();
-        if (dragB >= 16) {
-            const float gripCenterX = winPos.x + 0.5f * static_cast<float>(dragL + dragR);
-            const float gripHalfW   = (std::min)(24.0f, 0.4f * static_cast<float>(dragR - dragL));
-            dl->AddRectFilled(
-                ImVec2(gripCenterX - gripHalfW, winPos.y + 5.5f),
-                ImVec2(gripCenterX + gripHalfW, winPos.y + 9.0f),
-                IM_COL32(255, 255, 255, 95),
-                2.0f);
-        }
-
-        const ImVec2 gripMin(winPos.x + static_cast<float>(dragL), winPos.y + static_cast<float>(dragT));
-        const ImVec2 gripMax(winPos.x + static_cast<float>(dragR), winPos.y + static_cast<float>(dragB));
-        const bool gripHovered = ImGui::IsMouseHoveringRect(gripMin, gripMax) && !IsWindowMoving();
-        if ((gripHovered || IsWindowMoving()) && mState.dynamic_cursors_enabled) {
+        if ((dragHovered || dragActive) && mState.dynamic_cursors_enabled) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
-#if defined(IMGUI_TOOLTIP_EXT_H) && defined(IMGUI_MARKDOWN_EXT_H) && \
-    !defined(IMGEE_DISABLE_TIMED_TOOLTIP) && !defined(CONTRIB_DISABLE_TIMED_TOOLTIP) && \
-    !defined(IMGEE_DISABLE_MARKDOWN) && !defined(CONTRIB_DISABLE_MARKDOWN)
-        ImGui::TimedTooltip::TextMDProxy(
-            ImGui::GetID("##img_doc_window_drag_grip"),
-            gripHovered,
-            "**Window Drag Handle**\n\nLeft-drag here to move, or **right-drag anywhere** inside the window.");
-#endif
+        if (!inVR) {
+            ImGui::DocViewerDetail::ShowDelayedTip(
+                ImGui::GetID("##img_doc_window_drag_bar"),
+                dragHovered,
+                "**Window Drag Bar**\n\nLeft-drag here (or right-drag anywhere inside the window) to move it.");
+        }
+
+        return topBarY + barItemH + 6.0f;
     }
 
     void schedulePositionMode(XPLMWindowPositioningMode mode)
