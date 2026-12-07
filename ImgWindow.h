@@ -761,6 +761,7 @@ private:
     bool IsEffectiveImgCursorEnabled() const;
 
     void ResetVrCursorWatchdog(bool active = false);
+    void ResetVrWheelGate();
 
 
     int HandleMouseClickGeneric(
@@ -853,15 +854,17 @@ private:
     int lastMouseDragY  = -1;
 
     /** VR cursor-leave watchdog (XPLM stops invoking HandleCursorFuncCB when VR ray exits window) */
-    bool  mWasInVR            = false;
-    bool  mVrCursorActive     = false;
-    int   mVrCursorIdleFrames = 0;
-    float mVrCursorIdleSec    = 0.0f;
+    bool  mWasInVR                   = false;
+    bool  mVrCursorActive            = false;
+    int   mVrCursorIdleFrames        = 0;
+    float mVrCursorIdleSec           = 0.0f;
+    float mSavedDesktopDragThreshold = 6.0f;
 
-    /** VR thumbstick wheel cadence gate (per axis: 0 = Y, 1 = X; < 0.0f inherits global default) */
+    /** Unified X/Y VR thumbstick wheel cadence gate (< 0.0f inherits global default) */
     float mVrWheelRepeatInterval = -1.0f;
-    float mLastVrWheelTime[2]    = { -1.0f, -1.0f };
-    int   mLastVrWheelDir[2]     = { 0, 0 };
+    float mLastVrWheelTime       = -1.0f;
+    int   mLastVrWheelAxis       = -1;
+    int   mLastVrWheelDir        = 0;
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;

@@ -1625,7 +1625,10 @@ ImgWindow::updateImgui()
     if (inVR != mWasInVR) {
         mWasInVR = inVR;
         ResetVrCursorWatchdog(false);
+        ResetVrWheelGate();
         if (inVR) {
+            mSavedDesktopDragThreshold = (io.MouseDragThreshold > 0.0f) ? io.MouseDragThreshold : 6.0f;
+            io.MouseDragThreshold = 18.0f; // Oblique VR laser tremor tolerance during clicks
             if (bUseImgCursors) {
                 io.MouseDrawCursor = false;
             }
@@ -1634,6 +1637,8 @@ ImgWindow::updateImgui()
 #else
             io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
+        } else {
+            io.MouseDragThreshold = mSavedDesktopDragThreshold;
         }
     }
 
@@ -2171,6 +2176,7 @@ ImgWindow::HandleKeyFuncCB(
         thisWindow->bHasMouseFocus = false;
         thisWindow->bExplicitKeyboardFocus = false;
         thisWindow->ResetVrCursorWatchdog(false);
+        thisWindow->ResetVrWheelGate();
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -2420,15 +2426,19 @@ ImgWindow::HandleMouseWheelFuncCB(
             }
             const int dir = (clicks > 0) ? 1 : -1;
             const float now = XPLMGetElapsedTime();
-            const float lastTime = thisWindow->mLastVrWheelTime[wheel];
-            const bool dirChanged = (dir != thisWindow->mLastVrWheelDir[wheel]);
-            const bool elapsedOk  = (lastTime < 0.0f) || (now < lastTime) || ((now - lastTime) >= interval);
-            if (!dirChanged && !elapsedOk) {
+            const float lastTime = thisWindow->mLastVrWheelTime;
+            // Allow 0ms instant direction reversal on the SAME axis (overshoot recovery), while
+            // enforcing the shared interval across diagonal X/Y callbacks so slight diagonal
+            // thumbstick pushes can never ping-pong between axes at 2x+ rate.
+            const bool sameAxisReversal = (wheel == thisWindow->mLastVrWheelAxis) && (dir != thisWindow->mLastVrWheelDir);
+            const bool elapsedOk        = (lastTime < 0.0f) || (now < lastTime) || ((now - lastTime) >= interval);
+            if (!sameAxisReversal && !elapsedOk) {
                 // Consume intermediate VR thumbstick repeat frame without leaking to cockpit
                 return 1;
             }
-            thisWindow->mLastVrWheelTime[wheel] = now;
-            thisWindow->mLastVrWheelDir[wheel]  = dir;
+            thisWindow->mLastVrWheelTime = now;
+            thisWindow->mLastVrWheelAxis = wheel;
+            thisWindow->mLastVrWheelDir  = dir;
             delta = static_cast<float>(dir);
         }
     }
@@ -2480,6 +2490,7 @@ ImgWindow::SetVisible(bool inIsVisible)
     } else {
         // Invalidate mouse cursor and position when hiding window
         ResetVrCursorWatchdog(false);
+        ResetVrWheelGate();
         ImGuiContext* prevContext = ImGui::GetCurrentContext();
         ImGui::SetCurrentContext(mImGuiContext);
         ImGuiIO& io = ImGui::GetIO();
@@ -2673,12 +2684,14 @@ ImgWindow::ResetVrCursorWatchdog(bool active)
     mVrCursorActive     = active;
     mVrCursorIdleFrames = 0;
     mVrCursorIdleSec    = 0.0f;
-    if (!active) {
-        mLastVrWheelTime[0] = -1.0f;
-        mLastVrWheelTime[1] = -1.0f;
-        mLastVrWheelDir[0]  = 0;
-        mLastVrWheelDir[1]  = 0;
-    }
+}
+
+void
+ImgWindow::ResetVrWheelGate()
+{
+    mLastVrWheelTime = -1.0f;
+    mLastVrWheelAxis = -1;
+    mLastVrWheelDir  = 0;
 }
 
 ImTextureID ImgWindow::CreateTexture(const unsigned char* pixels, int width, int height) {
