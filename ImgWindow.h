@@ -855,8 +855,11 @@ private:
     /** VR cursor-leave watchdog (XPLM stops invoking HandleCursorFuncCB when VR ray exits window) */
     bool  mWasInVR            = false;
     bool  mVrCursorActive     = false;
+    bool  mVrCursorFromClick  = false;
     int   mVrCursorIdleFrames = 0;
     float mVrCursorIdleSec    = 0.0f;
+    float mVrClickPosX        = -FLT_MAX;
+    float mVrClickPosY        = -FLT_MAX;
 
     /** VR thumbstick wheel cadence gate (per axis: 0 = Y, 1 = X; < 0.0f inherits global default) */
     float mVrWheelRepeatInterval = -1.0f;
