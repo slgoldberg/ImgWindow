@@ -7,4 +7,22 @@
   #endif
 #endif
 #include "../ImGee/widgets/imgui_popup_menus.h"
+
+#if defined(IMGWINDOW_H) && defined(IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED) && !defined(IMGWINDOW_DISCRETE_WHEEL_AUTOWIRED)
+#define IMGWINDOW_DISCRETE_WHEEL_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    inline float QueryCurrentImgWindowDiscreteWheelInterval() {
+        ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
+        return (w != nullptr && w->IsInVR()) ? 0.60f : 0.0f;
+    }
+    struct AutoWireDiscreteWheelRatchet {
+        AutoWireDiscreteWheelRatchet() {
+            if (ImGui::GetDiscreteWheelMinIntervalCallback() == nullptr) {
+                ImGui::SetDiscreteWheelMinIntervalCallback(&QueryCurrentImgWindowDiscreteWheelInterval);
+            }
+        }
+    };
+    static AutoWireDiscreteWheelRatchet s_AutoWireDiscreteWheelRatchet;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif

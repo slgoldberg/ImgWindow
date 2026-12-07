@@ -59,4 +59,25 @@ namespace ImgWindowImGeeBridge {
     static AutoWireTooltipWindowMoving s_AutoWireTooltipWindowMoving;
 } // namespace ImgWindowImGeeBridge
 #endif
+
+// Automatically synchronize ImGee's discrete picker wheel ratchet interval (0.60s in VR,
+// 0.0f in 2D desktop) with ImgWindow::GetCurrentBuildingWindow()->IsInVR() whenever both
+// headers are present in a translation unit (zero mandatory coupling in core ImgWindow).
+#if defined(IMGWINDOW_H) && defined(IMGEE_DISCRETE_WHEEL_INTERVAL_DEFINED) && !defined(IMGWINDOW_DISCRETE_WHEEL_AUTOWIRED)
+#define IMGWINDOW_DISCRETE_WHEEL_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    inline float QueryCurrentImgWindowDiscreteWheelInterval() {
+        ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
+        return (w != nullptr && w->IsInVR()) ? 0.60f : 0.0f;
+    }
+    struct AutoWireDiscreteWheelRatchet {
+        AutoWireDiscreteWheelRatchet() {
+            if (ImGui::GetDiscreteWheelMinIntervalCallback() == nullptr) {
+                ImGui::SetDiscreteWheelMinIntervalCallback(&QueryCurrentImgWindowDiscreteWheelInterval);
+            }
+        }
+    };
+    static AutoWireDiscreteWheelRatchet s_AutoWireDiscreteWheelRatchet;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif // IMGUI_CONTRIB_IMGEE_H
