@@ -1689,12 +1689,10 @@ ImgWindow::updateImgui()
         } else if (mVrCursorActive) {
             ++mVrCursorIdleFrames;
             mVrCursorIdleSec += io.DeltaTime;
-            // Fast 0.08s clear immediately after a VR click so withdrawing the wand never fires
-            // a post-click tooltip; generous 0.85s grace during deliberate VR hover so steady
-            // hands survive 25-frame TimedTooltip dwell (even at 30-45 fps VR) and stay readable.
-            const int   minIdleFrames = mVrCursorFromClick ? 3 : 6;
-            const float minIdleSec    = mVrCursorFromClick ? 0.08f : 0.85f;
-            if (mVrCursorIdleFrames >= minIdleFrames && mVrCursorIdleSec >= minIdleSec) {
+            // Uniform 0.08s (>= 3 frames) clear:
+            // - VR Mouse Cursor ON: HandleCursorFuncCB streams continuously while hovering, keeping idle == 0.
+            // - VR Laser Wand: XPLM sends no hover stream, so post-click io.MousePos clears cleanly 0.08s after MouseUp.
+            if (mVrCursorIdleFrames >= 3 && mVrCursorIdleSec >= 0.08f) {
                 ResetVrCursorWatchdog(false);
                 if (bUseImgCursors) {
                     io.MouseDrawCursor = false;
@@ -2116,9 +2114,6 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             if (!wasResize) {
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
-                    mVrCursorFromClick = true;
-                    mVrClickPosX       = localPosX;
-                    mVrClickPosY       = localPosY;
                 }
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
@@ -2359,12 +2354,6 @@ ImgWindow::HandleCursorFuncCB(
 
     if (thisWindow->IsInVR()) {
         thisWindow->ResetVrCursorWatchdog(true);
-        if (thisWindow->mVrCursorFromClick &&
-            (std::fabs(outX - thisWindow->mVrClickPosX) > 3.0f ||
-             std::fabs(outY - thisWindow->mVrClickPosY) > 3.0f))
-        {
-            thisWindow->mVrCursorFromClick = false;
-        }
     }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
@@ -2409,7 +2398,6 @@ ImgWindow::HandleMouseWheelFuncCB(
     const bool inVR = thisWindow->IsInVR();
     if (inVR && outX != -FLT_MAX && outY != -FLT_MAX) {
         thisWindow->ResetVrCursorWatchdog(true);
-        thisWindow->mVrCursorFromClick = false;
     }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMousePosEvent(outX, outY);
@@ -2686,9 +2674,6 @@ ImgWindow::ResetVrCursorWatchdog(bool active)
     mVrCursorIdleFrames = 0;
     mVrCursorIdleSec    = 0.0f;
     if (!active) {
-        mVrCursorFromClick  = false;
-        mVrClickPosX        = -FLT_MAX;
-        mVrClickPosY        = -FLT_MAX;
         mLastVrWheelTime[0] = -1.0f;
         mLastVrWheelTime[1] = -1.0f;
         mLastVrWheelDir[0]  = 0;
