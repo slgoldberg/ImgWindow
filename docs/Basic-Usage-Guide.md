@@ -206,6 +206,7 @@ The `ImgWindow` API provides several optional hooks you can override to tightly 
 * **`IsWindowMoving()`**: Returns `true` while the window is actively being moved or resized by the user. Useful for deferring expensive calculations, pausing high-frequency chart updates, or preventing layout thrashing during drags.
 * **`IsPoppedOut()`**: Returns `true` if the window has been popped out into an independent operating system window.
 * **`IsInVR()`**: Returns `true` if the window is currently inside the X-Plane VR world.
+* **`IsUsingVrMouse()` / `IsUsingVrWand()`** *(v2.6.0+)*: Distinguish X-Plane's optional VR 3D Mouse Cursor (`sim/graphics/VR/using_3d_mouse == 1`) from VR hand-controller laser wands (`IsInVR() && !IsUsingVrMouse()`). Useful when adapting drag thresholds or thumbstick wheel pacing strictly for VR wands while leaving 2D and VR 3D Mouse Cursor behavior untouched.
 * **`IsInsideSim()`**: Returns `true` if the window is floating within the 2D X-Plane simulator canvas (`!IsPoppedOut() && !IsInVR()`).
 * **`IsWindowInFront()`**: Returns `true` if the window is currently at the top of the Z-order stack.
 * **`GetVisible()`**: Returns `true` if the window is currently visible.
@@ -217,6 +218,11 @@ The `ImgWindow` framework includes built-in support for seamlessly displaying yo
 By default, windows are created in the 2D layered window system (e.g., `xplm_WindowLayerFloatingWindows`). However, if a user opens your window while they are actively in VR, the framework's `moveForVR()` logic automatically intercepts this and forces the window to spawn in the VR world (`xplm_WindowVR`) instead. 
 
 *(Note: The framework checks the VR state automatically whenever you call `SetVisible(true)`. It does not continuously poll the VR state in the background. If you want an already-open 2D window to instantly teleport into VR the moment the user puts their headset on, your plugin will need to track the VR DataRef and explicitly toggle the window's visibility to trigger the transition!)*
+
+**VR Wand Input Ergonomics (`v2.6.0+`):**
+* **Thumbstick Wheel Cadence (`SetDefaultVrWheelRepeatInterval` / `SetVrWheelRepeatInterval`)**: X-Plane VR controller thumbsticks fire rapid wheel repeats when held deflected. `ImgWindow` gates consecutive same-direction ticks while in `IsUsingVrWand()` mode to a smooth default of `0.06s` (~16.7 ticks/sec), while passing the first flick and any direction reversal through immediately (`0ms`). Override globally via `ImgWindow::SetDefaultVrWheelRepeatInterval(float seconds)` or per window via `SetVrWheelRepeatInterval(float seconds)` (`0.0f` disables gating; `< 0.0f` inherits the global default).
+* **Oblique Laser-Ray Drag Tolerance**: While in `IsUsingVrWand()` mode, `ImgWindow` raises ImGui's `io.MouseDragThreshold` from `6.0f` to `18.0f` so normal wand trigger clicks do not accidentally become micro-drags. Both 2D windows and X-Plane's VR 3D Mouse Cursor (`IsUsingVrMouse()`) retain the crisp `6.0f` desktop threshold.
+* **Automatic `contrib/imgee.h` Bridges**: When opting into ImGee via `contrib/imgee.h`, `ImgWindow` automatically wires three host hooks out of the box -- dynamic OS cursor fallback (`SetDynamicCursorQueryCallback`), automatic tooltip suppression during window moves/resizes (`SetHostWindowMovingCallback`), and a `0.40s` discrete picker ratchet (`SetDiscreteWheelIntervalCallback`) so VR wand thumbsticks step cleanly through combos, pulldowns, and option cyclers while sliders and knobs glide smoothly at `0.06s`.
 
 ### 3.6 Safe Window Destruction & Deferred Commands (`SafeDelete`, `DeferCommand`)
 Inside `buildInterface()`, your code is running mid-frame inside ImGui and X-Plane's active drawing callback. Three actions are **never safe** to perform directly inside `buildInterface()`:
