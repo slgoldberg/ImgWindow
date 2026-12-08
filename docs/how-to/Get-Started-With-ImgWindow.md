@@ -31,7 +31,7 @@ This TripTik is the **turnkey on-ramp** for developers who want to build a moder
 
 * **Starting a brand new C++ plugin** from scratch.
 * **Graduating from Lua** (**`FlyWithLua`**, **`SASL`**, or **`XLua`**) to compile a standalone, high-performance C++ `.xpl` binary.
-* **Escaping legacy `XPWidgets`**, replacing tedious pixel-math bounding boxes and callback trees with Dear ImGui's clean immediate-mode loop.
+* **Escaping legacy `XPWidgets`**, replacing tedious pixel-math bounding boxes and callback trees with ImGui's clean immediate-mode loop.
 * **Existing plugin authors** who want a window framework that "just works" without writing a single line of OpenGL, Vulkan, Metal, or coordinate-conversion code.
 
 > [!NOTE]
@@ -59,7 +59,7 @@ cd my-xplane-plugin
 > git submodule update --init --recursive
 > ```
 
-`imgui4xp` provides the complete build scaffolding, CMake configuration, Dear ImGui core, and standard plugin entry points out of the box.
+`imgui4xp` provides the complete build scaffolding, CMake configuration, ImGui core, and standard plugin entry points out of the box.
 
 ---
 
@@ -75,7 +75,7 @@ my-xplane-plugin/
 │   │   ├── ImgFontAtlas.h / .cpp <-- Font management & glyph ranges
 │   │   ├── contrib.h             <-- Optional umbrella header for contrib/ packages
 │   │   └── contrib/              <-- Optional community container (ImgDocWindow.h & nested ImGee submodule)
-│   ├── imgui/                    <-- Dear ImGui core library
+│   ├── imgui/                    <-- ImGui core library
 │   ├── imgui_starter_window.cpp  <-- Reference starter window (customize or replace)
 │   ├── imgui_starter_window.h
 │   ├── imgui4xp.cpp              <-- X-Plane plugin lifecycle entry points
@@ -293,7 +293,7 @@ Once your minimal window is up and running, real-world plugins quickly demand mo
 * **`buildInterface()` (Required)**: Called every frame your window is visible to construct widgets and dispatch plugin logic.
 * **`onShow()` (Optional)**: Called immediately before the window becomes visible. Return `false` to suppress display (e.g. if required systems or avionics power are offline).
 * **`beforeBegin()` (Optional)**: Called right before `ImGui::Begin()`. Return custom `ImGuiWindowFlags_` (such as `ImGuiWindowFlags_NoTitleBar` or `ImGuiWindowFlags_MenuBar`).
-* **`afterRendering()` (Optional)**: Called after Dear ImGui finishes drawing, right before X-Plane's window draw callback returns.
+* **`afterRendering()` (Optional)**: Called after ImGui finishes drawing, right before X-Plane's window draw callback returns.
 * **`mFirstRender` (Protected Flag)**: A built-in boolean guard you can check inside `buildInterface()` to perform one-time setup (like default table column widths or initial focus) on the very first frame.
 * **`IsWindowMoving()` (Runtime Query)**: Returns `true` if the user is actively dragging or resizing the window. Essential for freezing heavy computations, pausing live graph updates, or deferring layout adjustments until the window settles.
 * **`SafeDelete()`**: Schedules deferred self-destruction of the window instance from within its own event handlers or click callbacks, safely deleting the object at the flight loop boundary without dangling pointers.
@@ -477,13 +477,13 @@ private:
 
 ### Notice the Extended UI Controls?
 
-In the example above, you might notice a few widgets that don't exist in vanilla Dear ImGui:
+In the example above, you might notice a few widgets that don't exist in vanilla ImGui:
 
 * **`ImGui::MD::Text(...)`** (or **`ImGui::Markdown::Text(...)`**): Renders headers, bold emphasis, and bullet lists directly using standard Markdown syntax -- matching standard `ImGui::Text()` layout without custom string parsing. (`MD` is the official shorthand alias for `Markdown`.)
 * **`ImGui::TimedTooltip::Text(...)`**: Classic desktop-style tooltips that behave politely. Unlike default ImGui tooltips (which pop up instantly on first contact and follow your cursor around like an annoying swarm of gnats), `TimedTooltip` waits for an intentional hover pause before appearing, locks into a stationary position so it is easy to read, and automatically dismisses after reading so it never stays permanently stuck on screen obstructing your view.
 * **`ImGui::MouseWheelSlider(...)`**: Sliders and dials that respond naturally to mouse-wheel scrolling without awkward click-dragging.
 
-These widgets come from the optional **[ImGee UI Toolkit](https://github.com/slgoldberg/ImGee)**, which is an independent upstream project mounted as a nested Git submodule at `contrib/ImGee/`. Core `ImgWindow.h` never requires or compiles `ImGee` -- if you prefer 100% vanilla Dear ImGui, standard `ImGui::Text()`, `ImGui::SliderFloat()`, and `ImGui::SetItemTooltip()` work out of the box without initializing `contrib/ImGee`. If you do want to opt into `ImGee`, make sure submodules are initialized (`git submodule update --init --recursive`) and add `#include "contrib/imgee.h"`.
+These widgets come from the optional **[ImGee UI Toolkit](https://github.com/slgoldberg/ImGee)**, which is an independent upstream project mounted as a nested Git submodule at `contrib/ImGee/`. Core `ImgWindow.h` never requires or compiles `ImGee` -- if you prefer 100% vanilla ImGui, standard `ImGui::Text()`, `ImGui::SliderFloat()`, and `ImGui::SetItemTooltip()` work out of the box without initializing `contrib/ImGee`. If you do want to opt into `ImGee`, make sure submodules are initialized (`git submodule update --init --recursive`) and add `#include "contrib/imgee.h"`.
 
 ---
 
@@ -491,7 +491,7 @@ These widgets come from the optional **[ImGee UI Toolkit](https://github.com/slg
 
 Here is the secret of `ImgWindow v2`: **You never write graphics pipeline code.** 
 
-Whether X-Plane is rendering via Vulkan on Windows, Metal on macOS, or legacy OpenGL on X-Plane 11, `ImgWindow` translates Dear ImGui's draw list into the appropriate driver commands invisibly.
+Whether X-Plane is rendering via Vulkan on Windows, Metal on macOS, or legacy OpenGL on X-Plane 11, `ImgWindow` translates ImGui's draw list into the appropriate driver commands invisibly.
 
 The only decision you need to make is your target simulator compatibility in `CMakeLists.txt`:
 
@@ -535,11 +535,11 @@ Compile your plugin, drop the resulting `.xpl` into your `X-Plane/Resources/plug
 Look at X-Plane's `Log.txt` to verify `ImgWindow` initializing its modern graphics bridge:
 
 ```text
-ImgWindow v2.5.1: [YourPlugin] using Panel Graphics for ImGui rendering.
+ImgWindow v2.6.0: [YourPlugin] using Panel Graphics for ImGui rendering.
 ```
 *(On older simulator versions without Panel Graphics support, `ImgWindow` falls back to its legacy OpenGL pipeline and logs the reason.)*
 
-Trigger your command (or click your menu item), and your Dear ImGui window will appear floating smoothly in the simulator!
+Trigger your command (or click your menu item), and your ImGui window will appear floating smoothly in the simulator!
 
 ---
 
@@ -548,7 +548,7 @@ Trigger your command (or click your menu item), and your Dear ImGui window will 
 Now that your window infrastructure is rock-solid, where should you go next?
 
 ### 1. Elevate Your UI with ImGee (Optional Standalone UI Toolkit)
-Vanilla Dear ImGui was built for video game debug menus. If you want to opt into a polished, desktop-grade widget toolkit -- with animated toggle switches, mouse-wheel dials and sliders, 1-click resets with undo, and stationary Markdown tooltips -- check out the **[ImGee UI Toolkit](https://github.com/slgoldberg/ImGee)** (detailed in the [**ImGee User Guide**](https://github.com/slgoldberg/ImGee/blob/master/docs/ImGee_User_Guide.md)). `ImGee` is mounted as an optional nested Git submodule at `contrib/ImGee/` (populated automatically when cloning with `--recursive`, or on demand via `git submodule update --init --recursive`), and activates in one line:
+Vanilla ImGui was built for video game debug menus. If you want to opt into a polished, desktop-grade widget toolkit -- with animated toggle switches, mouse-wheel dials and sliders, 1-click resets with undo, and stationary Markdown tooltips -- check out the **[ImGee UI Toolkit](https://github.com/slgoldberg/ImGee)** (detailed in the [**ImGee User Guide**](https://github.com/slgoldberg/ImGee/blob/master/docs/ImGee_User_Guide.md)). `ImGee` is mounted as an optional nested Git submodule at `contrib/ImGee/` (populated automatically when cloning with `--recursive`, or on demand via `git submodule update --init --recursive`), and activates in one line:
 
 ```cpp
 #include "contrib/imgee.h" // Opt-in access to ImGee widgets, themes, and extensions

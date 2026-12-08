@@ -1,4 +1,4 @@
-# Ground School: How Dear ImGui, ImgWindow v2, and X-Plane Fit Together
+# Ground School: How ImGui, ImgWindow v2, and X-Plane Fit Together
 
 > [!TIP]
 > **How to use this guide:**
@@ -28,7 +28,7 @@ flowchart LR
     end
 
     subgraph Modern["3. Modern Native C++ UI"]
-        ImGui["<b>Dear ImGui + ImgWindow v2</b><br/>• Clean immediate-mode loop (buildInterface)<br/>• Native 60fps compiled C++ speed<br/>• Automated Panel Graphics & zero OpenGL"]
+        ImGui["<b>ImGui + ImgWindow v2</b><br/>• Clean immediate-mode loop (buildInterface)<br/>• Native 60fps compiled C++ speed<br/>• Automated Panel Graphics & zero OpenGL"]
     end
 
     XPW ==>|"Escape declarative callbacks"| ImGui
@@ -42,15 +42,15 @@ flowchart LR
 
 ### Why Laminar Doesn't Ship a C++ ImGui Wrapper -- And Where `ImgWindow` Fits In
 
-When **Dear ImGui** (Omar Cornut's immediate-mode C++ graphical user interface library) took the graphics world by storm, X-Plane developers -- and Laminar Research itself -- realized it was the perfect fit for simulator tools and windows.
+When **ImGui** (Omar Cornut's immediate-mode C++ graphical user interface library) took the graphics world by storm, X-Plane developers -- and Laminar Research itself -- realized it was the perfect fit for simulator tools and windows.
 
 Rather than inventing another proprietary widget library to replace `XPWidgets`, Laminar made a smart architectural split:
 * **Laminar Research provides the low-level windowing and GPU rendering hooks** in the X-Plane SDK (`XPLMDisplay`'s Modern Windows API and `XPLMPanelGraphics`).
-* **Open-source C++ frameworks like `ImgWindow` provide the bridge** that connects Dear ImGui's immediate-mode UI loop to X-Plane's windows, coordinate systems (including VR and multi-monitor DPI scaling), mouse/keyboard input, and rendering pipelines.
+* **Open-source C++ frameworks like `ImgWindow` provide the bridge** that connects ImGui's immediate-mode UI loop to X-Plane's windows, coordinate systems (including VR and multi-monitor DPI scaling), mouse/keyboard input, and rendering pipelines.
 
 ### Immediate-Mode vs. Declarative UI at a Glance
 
-If you are coming from `XPWidgets`, the shift to Dear ImGui inside an `ImgWindow` subclass feels like taking off ankle weights. Instead of declaring widget trees during startup and passing messages back and forth, **your UI code simply runs top-to-bottom inside your window's `buildInterface()` draw loop whenever your window is visible** (managed seamlessly by `ImgWindow`'s lifecycle container alongside `onShow()`, `beforeBegin()`, and `afterRendering()` hooks):
+If you are coming from `XPWidgets`, the shift to ImGui inside an `ImgWindow` subclass feels like taking off ankle weights. Instead of declaring widget trees during startup and passing messages back and forth, **your UI code simply runs top-to-bottom inside your window's `buildInterface()` draw loop whenever your window is visible** (managed seamlessly by `ImgWindow`'s lifecycle container alongside `onShow()`, `beforeBegin()`, and `afterRendering()` hooks):
 
 ```cpp
 // Inside your ImgWindow subclass:
@@ -62,7 +62,7 @@ void MySettingsWindow::buildInterface() {
         XPLMSetDataf(mFovDataRef, mFov); // Only runs on the exact frame the user moves the slider
     }
 
-    // 2. Tooltip directly below the widget (vanilla Dear ImGui, or ImGui::TimedTooltip::Text
+    // 2. Tooltip directly below the widget (vanilla ImGui, or ImGui::TimedTooltip::Text
     //    if you opt into the optional ImGee submodule via #include "contrib/imgee.h"):
     ImGui::SetItemTooltip("Adjusts lateral peripheral vision (Default: 60.0 deg).");
 }
@@ -70,7 +70,7 @@ void MySettingsWindow::buildInterface() {
 
 > [!NOTE]
 > **Look ma, no event-callback spaghetti!**
-> Notice how the tooltip sits directly beneath the widget it annotates -- with zero manual coordinate tracking or event-pump plumbing. In `XPWidgets`, building a slider with an interactive tooltip required registering multiple widget trees, manual layout math, and an event loop. In Dear ImGui, your UI code matches your visual layout line-for-line.
+> Notice how the tooltip sits directly beneath the widget it annotates -- with zero manual coordinate tracking or event-pump plumbing. In `XPWidgets`, building a slider with an interactive tooltip required registering multiple widget trees, manual layout math, and an event loop. In ImGui, your UI code matches your visual layout line-for-line.
 
 ---
 
@@ -143,8 +143,8 @@ For years, the original `ImgWindow` (created by Christopher Collins / `@kuroneko
 
 | Pillar | What `ImgWindow v2` Gives You Out of the Box |
 | :--- | :--- |
-| **1. Community Roll-Up** | Incorporates years of community fixes and enhancements across known `ImgWindow` forks (VR window attach/detach handling, boxel/HiDPI scaling, window positioning/gravity helpers, safe popup closure, and universal Dear ImGui v1.78 WIP through v1.92+ compatibility). |
-| **2. Native Panel Graphics + Backward Compatibility** | Automatically renders via X-Plane 12.4.4+'s native **Panel Graphics (`XPLMPanelGraphics`)** pipeline across **all** Dear ImGui versions (v1.78 WIP through v1.92+) when available, while falling back to OpenGL at runtime on X-Plane 11.10 -- 12.4.3 -- **from a single compiled `.xpl` binary**. |
+| **1. Community Roll-Up** | Incorporates years of community fixes and enhancements across known `ImgWindow` forks (VR window attach/detach handling, boxel/HiDPI scaling, window positioning/gravity helpers, safe popup closure, and universal ImGui v1.78 WIP through v1.92+ compatibility). |
+| **2. Native Panel Graphics + Backward Compatibility** | Automatically renders via X-Plane 12.4.4+'s native **Panel Graphics (`XPLMPanelGraphics`)** pipeline across **all** ImGui versions (v1.78 WIP through v1.92+) when available, while falling back to OpenGL at runtime on X-Plane 11.10 -- 12.4.3 -- **from a single compiled `.xpl` binary**. |
 | **3. Zero-OpenGL Texture Management** | Built-in `ImgWindow::CreateTexture()` and `ImgWindow::DeleteTexture()` APIs let you render `.png`/`.jpg` images via `ImGui::Image()` without writing a single line of OpenGL code. |
 | **4. Optional ImGee UI Toolkit (`contrib/ImGee` Submodule)** | Core `ImgWindow.h` has zero UI-toolkit dependencies. If you choose to opt in (`git submodule update --init --recursive` + `#include "contrib/imgee.h"`), the standalone [`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee) submodule adds header-only mouse-wheel sliders/combos with 1-click Reset/Undo, Markdown rendering (`ImGui::MD`), clickable links, stationary hover-delayed `TimedTooltip`s, procedural vector icons, and toggle buttons. |
 
@@ -154,7 +154,7 @@ For years, the original `ImgWindow` (created by Christopher Collins / `@kuroneko
 
 Many long-time `ImgWindow` users never even knew their plugin was using OpenGL under the hood -- they just subclassed `ImgWindow`, configured an `ImgFontAtlas`, and wrote `ImGui::*` calls.
 
-So how does Dear ImGui actually put pixels on the screen inside X-Plane, and why can `ImgWindow v2` support **both** legacy OpenGL and modern Panel Graphics in the same binary without changing a single line of your UI code?
+So how does ImGui actually put pixels on the screen inside X-Plane, and why can `ImgWindow v2` support **both** legacy OpenGL and modern Panel Graphics in the same binary without changing a single line of your UI code?
 
 ### Step-by-Step: What Happens During One X-Plane UI Frame
 
@@ -164,7 +164,7 @@ flowchart TD
         UI["MyWindow::buildInterface()\nImGui::Text(), ImGui::Button(), ImGui::SliderFloat()"]
     end
 
-    subgraph Phase2["2. Dear ImGui Engine (In-Memory Caching)"]
+    subgraph Phase2["2. ImGui Engine (In-Memory Caching)"]
         Firehose["The 'Firehose' of ImDrawLists\n(Flat arrays of 2D vertices, 32-bit indices, UV coords & clip rects)"]
     end
 
@@ -187,17 +187,17 @@ flowchart TD
 ```
 
 1. **Your UI Code Does Zero GPU Work (`buildInterface()`):**
-   When X-Plane is in its 2D UI drawing phase and calls your window to draw, Dear ImGui runs your `buildInterface()` function. Thanks to Dear ImGui's immediate-mode design and aggressive internal layout caching, calling `ImGui::Button()` or `ImGui::Text()` does **not** talk to OpenGL, Vulkan, or Metal. It simply calculates 2D rectangles and appends colored triangles and font UV coordinates into an in-memory buffer called an **`ImDrawList`**.
+   When X-Plane is in its 2D UI drawing phase and calls your window to draw, ImGui runs your `buildInterface()` function. Thanks to ImGui's immediate-mode design and aggressive internal layout caching, calling `ImGui::Button()` or `ImGui::Text()` does **not** talk to OpenGL, Vulkan, or Metal. It simply calculates 2D rectangles and appends colored triangles and font UV coordinates into an in-memory buffer called an **`ImDrawList`**.
 2. **The `ImDrawList` "Firehose":**
-   At the end of your window's frame, Dear ImGui hands `ImgWindow` a "firehose" of `ImDrawList` payloads -- essentially flat C arrays of 2D vertices (`x, y, u, v, rgba`), 32-bit triangle indices, and texture/clip-rectangle commands.
+   At the end of your window's frame, ImGui hands `ImgWindow` a "firehose" of `ImDrawList` payloads -- essentially flat C arrays of 2D vertices (`x, y, u, v, rgba`), 32-bit triangle indices, and texture/clip-rectangle commands.
 3. **Two High-Efficiency Receptacles for the Same Firehose:**
    Ever since X-Plane 11.50 and X-Plane 12, X-Plane's core rendering engine has run on **Vulkan** (Windows/Linux) and **Metal** (macOS). How does that engine ingest `ImgWindow`'s `ImDrawList` firehose?
    * **Receptacle 1 -- X-Plane's OpenGL Bridge (XP 11.10 through XP 12.x):**
      Laminar Research invested heavily in open-source and custom OpenGL translation layers so that plugins emitting standard OpenGL draw calls (`glDrawElements`) are ingested into X-Plane's Vulkan/Metal pipeline during render time. It works well, but it still requires setting up and tearing down an OpenGL state machine every frame.
    * **Receptacle 2 -- Native Panel Graphics (`XPLMPanelGraphics`, XP 12.4.4+):**
-     Laminar recognized that almost every modern C++ plugin UI is powered by Dear ImGui's `ImDrawList` firehose. So in X-Plane 12.4.4 (SDK 4.4.0 / `XPLM440`), they introduced **Panel Graphics** -- a rendering API shaped *specifically* as a direct, native receptacle for Dear ImGui vertex and index buffers! It bypasses the OpenGL state machine completely and hands your `ImDrawList` arrays straight to X-Plane's native Vulkan/Metal compositor.
+     Laminar recognized that almost every modern C++ plugin UI is powered by ImGui's `ImDrawList` firehose. So in X-Plane 12.4.4 (SDK 4.4.0 / `XPLM440`), they introduced **Panel Graphics** -- a rendering API shaped *specifically* as a direct, native receptacle for ImGui vertex and index buffers! It bypasses the OpenGL state machine completely and hands your `ImDrawList` arrays straight to X-Plane's native Vulkan/Metal compositor.
 4. **Why Dual-Backend Support Isn't "Pure Magic":**
-   Because your `buildInterface()` code and Dear ImGui's `ImDrawList` firehose are **100% identical** regardless of which receptacle catches them at the bottom, `ImgWindow v2` simply checks at runtime (via `XPLMFindSymbol`) whether X-Plane's Panel Graphics receptacle exists:
+   Because your `buildInterface()` code and ImGui's `ImDrawList` firehose are **100% identical** regardless of which receptacle catches them at the bottom, `ImgWindow v2` simply checks at runtime (via `XPLMFindSymbol`) whether X-Plane's Panel Graphics receptacle exists:
    * On **X-Plane 12.4.4+**, `ImgWindow v2` pours the `ImDrawList` firehose directly into **Panel Graphics**.
    * On **older X-Plane 12 or X-Plane 11**, `ImgWindow v2` pours the exact same firehose into the **OpenGL Bridge**.
 

@@ -3,12 +3,12 @@
 The sources in this repository are shared with the greater X-Plane developer
 community in the hope that it may save somebody a headache some day.
 
-This was originally the public XSquawkBox Public (`xsb_public`) repository, which contained several components, including `ImgWindow` and its dependencies. But it has been heavily expanded to add some critically important improvements for using **Dear ImGui** in C++ X-Plane plugins. 
+This was originally the public XSquawkBox Public (`xsb_public`) repository, which contained several components, including `ImgWindow` and its dependencies. But it has been heavily expanded to add some critically important improvements for using **ImGui** in C++ X-Plane plugins. 
 
 Here are the major additions to the framework since it was forked:
 ---
 
-+ **Full support for major Dear ImGui API changes** (while keeping ImGui v1.8x compatibility):
++ **Full support for major ImGui API changes** (while keeping ImGui v1.8x compatibility):
   
   - **`ImGui v1.90` Keyboard event processing:**<br>
   This is a completely transparent rewrite under the hood. XPLM Window API's keyboard handling remains identical from your plugin's perspective, but it fully supports ImGui's v1.90 keyboard IO refactor. You still get full "editing shortcuts" (Ctrl+C/V, Shift+arrow selections) working perfectly across Windows, Linux, and macOS.
@@ -26,17 +26,17 @@ Here are the major additions to the framework since it was forked:
 > [!IMPORTANT]
 > **Enabling Operating System Clipboard Integration (macOS / Linux / Windows):**  
 > To ensure clipboard copy/paste works seamlessly with the host OS clipboard (outside of X-Plane into TextEdit, browser, or IDE):
-> * **macOS (`APL=1` / `__APPLE__`):** You **MUST** define `#define IMGUI_ENABLE_OSX_DEFAULT_CLIPBOARD_FUNCTIONS` in your `imconfig.h` (or pass `-DIMGUI_ENABLE_OSX_DEFAULT_CLIPBOARD_FUNCTIONS` in your build flags) and link `-framework ApplicationServices`. Upstream Dear ImGui disables the macOS OS clipboard by default unless this macro is explicitly defined!
-> * **Windows (`IBM=1` / `_WIN32`):** OS clipboard works out of the box via Dear ImGui's built-in Win32 implementation (`user32.lib`).
-> * **Linux (`LIN=1` / `__linux__`):** Upstream Dear ImGui does not provide an out-of-the-box X11 clipboard implementation. Provide a clipboard callback via `ImGui::GetPlatformIO().Platform_SetClipboardTextFn` or `MarkdownConfig::setClipboardTextFn`.
+> * **macOS (`APL=1` / `__APPLE__`):** You **MUST** define `#define IMGUI_ENABLE_OSX_DEFAULT_CLIPBOARD_FUNCTIONS` in your `imconfig.h` (or pass `-DIMGUI_ENABLE_OSX_DEFAULT_CLIPBOARD_FUNCTIONS` in your build flags) and link `-framework ApplicationServices`. Upstream ImGui disables the macOS OS clipboard by default unless this macro is explicitly defined!
+> * **Windows (`IBM=1` / `_WIN32`):** OS clipboard works out of the box via ImGui's built-in Win32 implementation (`user32.lib`).
+> * **Linux (`LIN=1` / `__linux__`):** Upstream ImGui does not provide an out-of-the-box X11 clipboard implementation. Provide a clipboard callback via `ImGui::GetPlatformIO().Platform_SetClipboardTextFn` or `MarkdownConfig::setClipboardTextFn`.
   
-  - **`ImGui v1.92` Font Atlas changes:**<br>
-  The new `ImFontAtlas` features (like dynamic loading) are fully supported. Crucially, the `ImgFontAtlas` wrapper painstakingly preserves the _exact_ same "shared atlas" semantics that earlier versions used. You can still construct a single shared atlas at plugin-enable time, and it will fill in missing glyphs automatically.
+  - **`ImGui v1.92` Font Atlas changes & Panel Graphics Dynamic Lifecycle (v2.6.0+):**<br>
+  The new `ImFontAtlas` features (like dynamic glyph/size loading) are fully supported. Crucially, the `ImgFontAtlas` wrapper painstakingly preserves the _exact_ same "shared atlas" semantics that earlier versions used. You can still construct a single shared atlas at plugin-enable time, and `ImgWindow` synchronizes `ImTextureData` creation, updates, and multi-cycle deferred destruction across all open windows on both OpenGL and Panel Graphics.
   
     _**N.B.:** We did this so your code shouldn't have to change at all. We intentionally hide ImGui's new per-window atlas management (which would needlessly complicate 98% of X-Plane plugins). ImgWindow just auto-detects your ImGui version at compile time and does the heavy lifting for you._
 
 + **A universal, dynamic "Panel Graphics Bridge":**<br>
-  Across **all** supported Dear ImGui versions (legacy v1.7x/v1.8x, interim v1.90 -- v1.91, and modern v1.92 -- v1.93+), you can take full advantage of the modern X-Plane 12.4.4+ **Panel Graphics API** (Vulkan/Metal) _without_ forcing your plugin to require `XPLM440=1` or upgrading your bundled ImGui dependency!
+  Across **all** supported ImGui versions (legacy v1.7x/v1.8x, interim v1.90 -- v1.91, and modern v1.92 -- v1.93+), you can take full advantage of the modern X-Plane 12.4.4+ **Panel Graphics API** (Vulkan/Metal) _without_ forcing your plugin to require `XPLM440=1` or upgrading your bundled ImGui dependency!
   
 > [!NOTE]
 > This is a **critical build choice!**
@@ -52,10 +52,16 @@ Automatically invalidates the cursor position when the window loses focus, ensur
 Prevents phantom clicks and hover flickering when X-Plane is unfocused in the background (e.g. while interacting with charts, web browsers, or Discord on a secondary display). `ImgWindow` automatically detects when the simulator loses OS-level application focus and freezes mouse hover and cursor state transitions. Plugins that intentionally require active background cursor interaction can selectively opt out via `SetAllowBackgroundHover(true)`.
 
 + **Multi-Monitor Default Placement & OpenGL Modal Compatibility (v2.5+):**<br>
-`WindowGeometry::Centered`, `Sanitize`, and `ClampGeometryToScreen` now target individual monitors (defaulting to X-Plane's Main Monitor containing `(0, 0)` instead of straddling two displays, with top menu-bar clearance reserved only on the Main Monitor), alongside `GetMainMonitorBoundsGlobal()`, `FromMainMonitorTopLeft()`, and opt-in `SetSpanMonitorsForCentering(true)`. Also updates the OpenGL fallback renderer to honor `pcmd->IdxOffset` so Dear ImGui 1.92 reordered modal dim overlays render cleanly on X-Plane 11 and pre-12.4.4 X-Plane 12.
+`WindowGeometry::Centered`, `Sanitize`, and `ClampGeometryToScreen` now target individual monitors (defaulting to X-Plane's Main Monitor containing `(0, 0)` instead of straddling two displays, with top menu-bar clearance reserved only on the Main Monitor), alongside `GetMainMonitorBoundsGlobal()`, `FromMainMonitorTopLeft()`, and opt-in `SetSpanMonitorsForCentering(true)`. Also updates the OpenGL fallback renderer to honor `pcmd->IdxOffset` so ImGui 1.92 reordered modal dim overlays render cleanly on X-Plane 11 and pre-12.4.4 X-Plane 12.
 
-+ **Turnkey In-Simulator Documentation Windows (`ImgDocWindow.h`, v2.5+):**<br>
-Single-include drop-in window class (`contrib/ImgDocWindow.h`) combining `ImgWindow` with `ImGee::DocumentViewer` to deliver searchable, table-of-contents navigated, zoomable, thematic documentation windows with zero boilerplate -- supporting in-sim floating, native OS pop-out windows, and VR mode out of the box.
++ **Turnkey In-Simulator Documentation Windows (`ImgDocWindow.h`, v2.5+ / v2.6+):**<br>
+Single-include drop-in window class (`contrib/ImgDocWindow.h`) combining `ImgWindow` with `ImGee::DocumentViewer` to deliver searchable, table-of-contents navigated, zoomable, thematic documentation windows with a clean 20px full-width Row-1 title/drag bar (close button, centered title, drag strip, and 2D Pop-Out button automatically hidden in VR) -- supporting in-sim floating, native OS pop-out windows, and VR mode out of the box.
+
++ **VR Wand Ergonomics, Voluntary Focus Release & Deferred Commands (v2.6.0+):**<br>
+  - **`IsUsingVrMouse()` / `IsUsingVrWand()`**: Distinguish X-Plane's VR 3D Mouse Cursor (`sim/graphics/VR/using_3d_mouse`) from VR hand-controller laser wands, scoping the `0.06s` thumbstick wheel cadence gate (`SetDefaultVrWheelRepeatInterval` / `SetVrWheelRepeatInterval`), `18px` oblique drag threshold, and auto-wired `0.40s` `ImGee` discrete picker ratchet strictly to VR wands while preserving crisp 1:1 desktop/VR-mouse feel.
+  - **VR Hover & Click Hardening**: Uniform `0.08s` idle cursor-leave watchdog, `#2702` `TouchScreen` click trickle so `AllowOverlap` tabs respond on the first wand click, and voluntary keyboard-focus release guarding (fixing the 2-click bug after `InputText` in both 2D and VR).
+  - **`ImgWindow::DeferCommand(XPLMCommandRef)`**: Safely queue X-Plane commands from inside `buildInterface()` onto the `BeforeFlightModel` flight loop alongside `SafeDelete()`.
+  - **Automatic `contrib/imgee.h` Bridges**: Automatically wires dynamic OS cursor fallback (`SetDynamicCursorQueryCallback`), `TimedTooltip` suppression while dragging/resizing (`SetHostWindowMovingCallback`), and the `0.40s` VR discrete picker ratchet (`SetDiscreteWheelMinIntervalCallback`).
 
 + **Optional Per-Window Custom ImGui Cursors:**<br>
 Opt-in support for dynamic ImGui mouse cursors. If enabled, the plugin can change the mouse cursor based on what ImGui is hovering over (e.g., an I-beam over text inputs, or a pointing finger over buttons). These were always part of the ImGui API, but ImgWindow used to ignore them. Now, it ensures the cursor is properly handed off between X-Plane and ImGui.
@@ -82,11 +88,11 @@ API**, available in the XPLM v4.4 SDK (starting with X-Plane v12.4.4).
 Components in this library assume the availability of the X-Plane XPLM3 or
 later SDK, and rely on the developer including these files within their own
 build projects for any X-Plane plugins that use ImGui, which must also be
-installed (compatible with Dear ImGui v1.78 WIP through v1.93+, with native support for the new `ImFontAtlas` API in ImGui v1.92+ and `ImDrawData::CmdLists.Size` in ImGui v1.93+). Later versions may work fine, but no guarantees are made.
+installed (compatible with ImGui v1.78 WIP through v1.93+, with native support for the new `ImFontAtlas` API in ImGui v1.92+ and `ImDrawData::CmdLists.Size` in ImGui v1.93+). Later versions may work fine, but no guarantees are made.
 
 ## Components in this Repository
 
-* `ImgWindow` and `ImgFontAtlas` - Wrappers for the [Dear ImGui](https://github.com/ocornut/imgui) immediate mode GUI library.
+* `ImgWindow` and `ImgFontAtlas` - Wrappers for the [ImGui](https://github.com/ocornut/imgui) immediate mode GUI library.
 * **Dynamic X-Plane 12.4.4+ Panel Graphics support** - Enable your build to render ImGui via **Panel Graphics** _or_ **OpenGL fallback**, depending on which version of X-Plane it is loaded on! (I.e., build a single backward-compatible binary for each target platform.)
   - _Note: this includes an option to build with the entire v4.4 SDK, **only** supporting Panel Graphics on X-Plane v12.4.4 and later (**without** backwards compatibility support for OpenGL rendering)._
 * `ImgPanelGraphics::` - Dynamic runtime symbol proxy namespace for zero-dependency backward compatibility (!!). Details within.
@@ -125,7 +131,7 @@ For quick, scenario-based walkthroughs with copy-pasteable CMake snippets and co
 * 🚀 **[TripTik 1: Get Started With ImgWindow](docs/how-to/Get-Started-With-ImgWindow.md)** -- The 6-step starter guide for creating your first window, command-first dispatching, and choosing your build mode.
 * 🛠️ **[TripTik 2: Support Panel Graphics](docs/how-to/Support-Panel-Graphics.md)** -- The 10-minute migration checklist for updating existing v1 plugins.
 * 🖼️ **[TripTik 3: Render Custom Textures](docs/how-to/Render-Custom-Textures.md)** -- Using `ImgWindow::CreateTexture()` to draw images without raw OpenGL pipeline code.
-* 🎓 **[Ground School](docs/how-to/Ground-School.md)** -- Fundamental Dear ImGui immediate-mode principles in X-Plane.
+* 🎓 **[Ground School](docs/how-to/Ground-School.md)** -- Fundamental ImGui immediate-mode principles in X-Plane.
 
 ---
 

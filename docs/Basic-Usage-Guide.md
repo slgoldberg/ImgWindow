@@ -1,6 +1,6 @@
 # `ImgWindow v2` Framework: Basic Usage Guide
 
-Welcome to the `ImgWindow` framework! This guide covers the basic usage model for integrating [Dear ImGui](https://github.com/ocornut/imgui) into your C++ X-Plane plugins using XPLM's modern window API.
+Welcome to the `ImgWindow` framework! This guide covers the basic usage model for integrating [ImGui](https://github.com/ocornut/imgui) into your C++ X-Plane plugins using XPLM's modern window API.
 
 To future-proof UI development, Laminar Research introduced the **Panel Graphics** API in X-Plane 12.4.4. This is a modern, general-purpose graphics framework allowing developers to draw 2D interfaces directly through X-Plane's native Vulkan or Metal rendering pipelines, eventually replacing the legacy OpenGL architecture.
 
@@ -15,7 +15,7 @@ While this framework supports a powerful "dynamic bridge" to seamlessly multiple
 
 ## 1. The Core Architecture
 
-At its core, `Dear ImGui` is renderer-agnostic. It doesn't know how to draw to a screen; it simply records your UI commands into **"draw lists"** (geometry such as vertices, draw commands, and custom texture IDs) that form the content flowing through the X-Plane 2D rendering pipeline.
+At its core, `ImGui` is renderer-agnostic. It doesn't know how to draw to a screen; it simply records your UI commands into **"draw lists"** (geometry such as vertices, draw commands, and custom texture IDs) that form the content flowing through the X-Plane 2D rendering pipeline.
 
 The `ImgWindow` framework's job is to:
 1. Provide one or more native X-Plane windows (`XPLMCreateWindowEx`).
@@ -299,7 +299,7 @@ Eliminates missing-glyph diamond replacement boxes (`?`) when font atlases omit 
   ```
 * **Interactive Button Faces (`ImGui::Markdown::Button`, `ButtonMD`, `IconButton`, `ButtonIcon`)**:
   ```cpp
-  // 1:1 Dear ImGui drop-in Markdown button with pill face (no gray background):
+  // 1:1 ImGui drop-in Markdown button with pill face (no gray background):
   if (ImGui::Markdown::Button("<pill orange> " ICON_FA_RETWEET " </pill>##retweet", ImVec2(32, 20))) { ... }
 
   // Rich Markdown text button:

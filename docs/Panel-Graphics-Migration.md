@@ -39,8 +39,8 @@ With the release of X-Plane 12.4.4b1, Laminar Research introduced the **Panel Gr
 There is no need to maintain two separate codebases or force your users to upgrade X-Plane. The framework detects the host simulator's capabilities at runtime and routes the ImGui draw data accordingly.
 
 > [!TIP]
-> **Universal Dear ImGui Compatibility (v1.78 WIP through v1.92+):**<br>
-> You do **not** need to upgrade your plugin's Dear ImGui version to use Panel Graphics! `ImgWindow v2.4+` universally bridges **any** Dear ImGui version from legacy v1.78 WIP all the way through modern v1.92+ directly into Vulkan/Metal Panel Graphics on X-Plane 12.4.4+ (with automatic OpenGL fallback on older simulators). Legacy static font atlases (v1.78 -- v1.89), interim versions (v1.90 -- v1.91), and modern multi-page dynamic atlases (v1.92+) are all auto-detected and uploaded synchronously without requiring changes to your UI code.
+> **Universal ImGui Compatibility (v1.78 WIP through v1.92+):**<br>
+> You do **not** need to upgrade your plugin's ImGui version to use Panel Graphics! `ImgWindow v2.4+` universally bridges **any** ImGui version from legacy v1.78 WIP all the way through modern v1.92+ directly into Vulkan/Metal Panel Graphics on X-Plane 12.4.4+ (with automatic OpenGL fallback on older simulators). Legacy static font atlases (v1.78 -- v1.89), interim versions (v1.90 -- v1.91), and modern multi-page dynamic atlases (v1.92+) are all auto-detected and uploaded synchronously without requiring changes to your UI code.
 
 > [!NOTE]
 > **Historical Note (Early Betas):** During the initial **X-Plane 12.4.4b1** and **b2** betas, the Panel Graphics API had breaking phase restrictions that required asynchronous queuing. Laminar relaxed these in **12.4.4b3** and finalized them in **12.4.4+**.
@@ -72,9 +72,9 @@ add_definitions(-DIMGWINDOW_USE_PANEL_GRAPHICS)
 
 When your plugin initializes its first ImGui window, `ImgWindow` will log its routing decision to X-Plane's `Log.txt`. To verify that Panel Graphics is active, look for the following line:
 
-> `ImgWindow v2.5.0: [YourPlugin] using Panel Graphics for ImGui rendering.`
+> `ImgWindow v2.6.0: [YourPlugin] using Panel Graphics for ImGui rendering.`
 
-*(Note: When running on OpenGL or falling back on earlier sim versions, `ImgWindow` logs the active backend and specific reason, e.g. `ImgWindow v2.5.0: [YourPlugin] using OpenGL for ImGui rendering (would need XPLM v4.4 for Panel Graphics rendering).`)*
+*(Note: When running on OpenGL or falling back on earlier sim versions, `ImgWindow` logs the active backend and specific reason, e.g. `ImgWindow v2.6.0: [YourPlugin] using OpenGL for ImGui rendering (would need XPLM v4.4 for Panel Graphics rendering).`)*
 
 ---
 
@@ -148,7 +148,7 @@ Read on into the next section for a full explanation...
 
 #### B. Through the `ImgWindow` Unified Texture API _("The Easy Way")_
 
-If your plugin loads custom textures to inject into `Dear ImGui` (e.g., using `ImGui::Image()`), writing boilerplate `if/else` multiplexing blocks everywhere as described above can be quite tedious. Among other things, just managing the return values that are of different types can cause serious issues. (For example, OpenGL texture handles of type `GLuint` will instantly crash the simulator if you attempt to load such handles within a Panel Graphics window!)
+If your plugin loads custom textures to inject into `ImGui` (e.g., using `ImGui::Image()`), writing boilerplate `if/else` multiplexing blocks everywhere as described above can be quite tedious. Among other things, just managing the return values that are of different types can cause serious issues. (For example, OpenGL texture handles of type `GLuint` will instantly crash the simulator if you attempt to load such handles within a Panel Graphics window!)
 
 To make it so you can have your plugin support _either_ backend (OpenGL _or_ Panel Graphics) completely painlessly, we have pre-baked the two most common use cases directly into the framework. This way, you can skip the manual proxy methods entirely for these two cases, and just use our unified helpers: `ImgWindow::CreateTexture()` and `ImgWindow::DeleteTexture()`. (Of course, you are in no way _required_ to use these; they're just available if you would like to use them, i.e. to reduce unnecessary boilerplate for such common cases.)
 

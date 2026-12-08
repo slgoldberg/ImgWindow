@@ -26,7 +26,7 @@ flowchart TD
 
 ## 🎯 Who This Guide Is For
 
-This TripTik is for developers who have used earlier versions of `ImgWindow` (or standalone Dear ImGui in X-Plane) and already render custom imagery inside their windows using `ImGui::Image()` or `ImGui::ImageButton()`. Historically, that meant binding textures through the legacy **OpenGL** pipeline and storing 32-bit integer handles (`GLuint`, `int`, or truncated `(ImTextureID)(intptr_t)glId`).
+This TripTik is for developers who have used earlier versions of `ImgWindow` (or standalone ImGui in X-Plane) and already render custom imagery inside their windows using `ImGui::Image()` or `ImGui::ImageButton()`. Historically, that meant binding textures through the legacy **OpenGL** pipeline and storing 32-bit integer handles (`GLuint`, `int`, or truncated `(ImTextureID)(intptr_t)glId`).
 
 If your plugin loads **external 2D images** -- e.g., JPG, PNG, or other file formats containing images such as plugin logos, interactive checklists, aircraft diagrams, moving map tiles, or weather radar -- this guide will walk you through transitioning those textures to `ImgWindow v2`.
 
@@ -121,7 +121,7 @@ void LoadPluginLogo(const std::string& filePath) {
 
 ## 🎨 Step 3: Draw Safely with `ImGui::Image()`
 
-Once loaded, drawing your texture in your window's `buildInterface()` method is standard Dear ImGui:
+Once loaded, drawing your texture in your window's `buildInterface()` method is standard ImGui:
 
 ```cpp
 void MyFlightWindow::buildInterface() {

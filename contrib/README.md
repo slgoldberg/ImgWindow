@@ -2,7 +2,7 @@
 
 Welcome to the `contrib/` directory of **ImgWindow**.
 
-`ImgWindow/contrib/` is `ImgWindow`'s general **community third-party container** -- an open home for optional, community-contributed libraries, packages, and add-ons that work alongside `ImgWindow`, enhance Dear ImGui development, or both.
+`ImgWindow/contrib/` is `ImgWindow`'s general **community third-party container** -- an open home for optional, community-contributed libraries, packages, and add-ons that work alongside `ImgWindow`, enhance ImGui development, or both.
 
 * **`contrib.h` (Community Umbrella Header):** Pulls in all bundled packages inside `contrib/` (via `contrib/includes.h`).
 * **`contrib/ImGee/` (Inaugural Flagship Toolkit, via `contrib/imgee.h`):** Houses **[ImGee](https://github.com/slgoldberg/ImGee)** (`v1.6.0`, [`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee) -- live visual catalog at [slgoldberg.github.io/ImGee](https://slgoldberg.github.io/ImGee/) & live browser playground at [slgoldberg.github.io/ImGee/playground](https://slgoldberg.github.io/ImGee/playground/)), a 100% generic, standalone ImGui UI toolkit bundled here as a git submodule for `ImgWindow` users out of the box.
@@ -12,7 +12,7 @@ Welcome to the `contrib/` directory of **ImgWindow**.
 
 ## 🎯 Why ImGee? (From Debug Menus to Polished End-User Interfaces)
 
-Pure Dear ImGui is fundamentally an engine designed for game-dev debug menus and developer panels. When developers and plugin authors build user-facing tools with it, they immediately hit friction:
+Pure ImGui is fundamentally an engine designed for game-dev debug menus and developer panels. When developers and plugin authors build user-facing tools with it, they immediately hit friction:
 
 * **Tooltips follow the mouse, flicker, and fall off the screen** when moving near window edges.
 * **Help text in tooltips is limited to plain ASCII strings** without headers, bullet lists, bold emphasis, or documentation links.
@@ -22,7 +22,7 @@ Pure Dear ImGui is fundamentally an engine designed for game-dev debug menus and
 
 Look at the spectrum of common UI tasks, and how **ImGee** covers them today:
 
-| Common UI Task | Vanilla Dear ImGui Friction | ImGee Solution |
+| Common UI Task | Vanilla ImGui Friction | ImGee Solution |
 | :--- | :--- | :--- |
 | **Interactive Help & Manuals** | `SetTooltip()` follows the mouse cursor, flickers, and clips outside window boundaries. Limited to plain ASCII strings, and building an in-app manual window takes hundreds of lines of boilerplate. | **`ImGui::DocumentViewer`, `ImgDocWindow`, `ImGui::TimedTooltip` & `ImGui::MD`**<br>Turnkey 2-row zoomable Markdown manual viewer with TOC jump pulldown, opacity/theme chrome, image lightboxes, and stationary delayed tooltips. |
 | **Two-Position Switches** | Clunky `[x]` checkboxes with no visual state distinction or dual-label tooltips. | **`ImGui::ToggleButton`**<br>Animated pill and dual-rocker switches with font-relative scaling, custom palettes, and automatic dual-state tooltips (`"Off Hint", "On Hint"`). |
@@ -57,7 +57,7 @@ Using ImGee (or the full `contrib/` container) requires zero setup or CMake chan
 > 2. Link `-framework ApplicationServices` in your project linker flags.  
 > *(On Windows, clipboard works out of the box via `user32.lib`. On Linux, provide `MarkdownConfig::setClipboardTextFn` or set `ImGui::GetPlatformIO().Platform_SetClipboardTextFn`.)*
 
-All widgets and extensions immediately feel like native Dear ImGui:
+All widgets and extensions immediately feel like native ImGui:
 
 ```cpp
 // 1. Cockpit widgets live directly in ImGui:::
@@ -84,7 +84,7 @@ ImGui::TimedTooltip::Text("Hover-delayed stationary tooltip.");
 
 ## Ecosystem Organization: Multi-Package Container Architecture
 
-The `contrib/` directory serves as an extensible **community container** for Dear ImGui enhancements. Its flagship suite is **`ImGee`**, a general-purpose modern ergonomic UI toolkit for Dear ImGui (battle-tested across desktop tools and X-Plane plugin interfaces).
+The `contrib/` directory serves as an extensible **community container** for ImGui enhancements. Its flagship suite is **`ImGee`**, a general-purpose modern ergonomic UI toolkit for ImGui (battle-tested across desktop tools and X-Plane plugin interfaces).
 
 ```
 ImgWindow/
@@ -109,10 +109,10 @@ ImgWindow/
 ```
 
 ### 1. ImGee Suite (`contrib/ImGee/`)
-The complete modern ergonomic UI toolkit for Dear ImGui. Browse all 20 headers visually on the **[ImGee Visual Dashboard](https://slgoldberg.github.io/ImGee/)**, or see **[ImGee User Guide](https://github.com/slgoldberg/ImGee/blob/master/docs/ImGee_User_Guide.md)** and **[ImGee README](https://github.com/slgoldberg/ImGee/blob/master/README.md)**.
+The complete modern ergonomic UI toolkit for ImGui. Browse all 20 headers visually on the **[ImGee Visual Dashboard](https://slgoldberg.github.io/ImGee/)**, or see **[ImGee User Guide](https://github.com/slgoldberg/ImGee/blob/master/docs/ImGee_User_Guide.md)** and **[ImGee README](https://github.com/slgoldberg/ImGee/blob/master/README.md)**.
 
 ### 2. Turnkey X-Plane Manual Window (`contrib/ImgDocWindow.h`)
-Want a complete in-sim Markdown User Guide window (with `1.0x` zoom/TOC/opacity/theme header chrome, proportional X-Plane window scaling, Pop-Out/VR transitions, and automatic plugin-relative image/file lookup) while keeping core `ImgWindow.h` 100% decoupled? Include `contrib/ImgDocWindow.h`:
+Want a complete in-sim Markdown User Guide window (with a 20px full-width Row-1 title/drag bar, `1.0x` zoom/TOC/opacity/theme header chrome, proportional X-Plane window scaling, Pop-Out/VR transitions, and automatic plugin-relative image/file lookup) while keeping core `ImgWindow.h` 100% decoupled? Include `contrib/ImgDocWindow.h`:
 
 ```cpp
 #include "contrib/ImgDocWindow.h"
@@ -153,7 +153,7 @@ Uncomment or pass any of these macros to selectively exclude individual ImGee su
 | **`IMGEE_DISABLE_TIMED_TOOLTIP`** | `CONTRIB_DISABLE_TIMED_TOOLTIP` | Excludes stationary delayed tooltip engine. |
 | **`IMGEE_DISABLE_ZOOMABLE_VIEWPORT`** | `CONTRIB_DISABLE_ZOOMABLE_VIEWPORT` | Excludes zoomable child viewport container (`BeginZoomedViewport`). |
 | **`IMGEE_DISABLE_DOC_VIEWER`** | `CONTRIB_DISABLE_DOC_VIEWER` | Excludes composite `ImGui::DocumentViewer` extension. |
-| **`IMGEE_DISABLE_KNOBS`** | `CONTRIB_DISABLE_KNOBS` | Excludes avionics rotary knobs, dials, and detents. |
+| **`IMGEE_DISABLE_KNOBS`** | `CONTRIB_DISABLE_KNOBS` | Excludes rotary knobs, dials, and detents. |
 | **`IMGEE_DISABLE_MOUSE_WHEEL_CONTROLS`** | `CONTRIB_DISABLE_MOUSE_WHEEL_CONTROLS` | Excludes mouse-wheel sliders, drags, combos, and reset buttons. |
 | **`IMGEE_DISABLE_BADGES`** | `CONTRIB_DISABLE_BADGES` | Excludes status badges, pills, annunciators, and keycaps. |
 | **`IMGEE_DISABLE_POPUP_MENUS`** | `CONTRIB_DISABLE_POPUP_MENUS` | Excludes directional anchored popups (`AboveItem`) and pulldowns. |
@@ -170,7 +170,7 @@ Uncomment or pass any of these macros to selectively exclude individual ImGee su
 
 We welcome community contributions!
 
-1. **Contributing a New Third-Party Package (`contrib/<PackageName>/`):** If you have built a standalone library, utility, or add-on that works with `ImgWindow` or Dear ImGui, place it in its own self-contained folder under `contrib/<PackageName>/` with a primary `.h` entry point, license header, and `README.md`.
+1. **Contributing a New Third-Party Package (`contrib/<PackageName>/`):** If you have built a standalone library, utility, or add-on that works with `ImgWindow` or ImGui, place it in its own self-contained folder under `contrib/<PackageName>/` with a primary `.h` entry point, license header, and `README.md`.
 2. **Contributing to ImGee (`contrib/ImGee/`):** To propose a new widget, theme, or extension for the **ImGee** toolkit itself, see the architecture and namespacing guidelines in **[`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee/blob/master/README.md)**.
 3. **Keep Dependencies Minimal:** Header-only or clean single-file implementations with zero build-system friction are strongly preferred.
 4. **Open a PR:** Submit a Pull Request against the repository with a clear description and sample screenshot or code snippet.
