@@ -47,6 +47,7 @@
 #define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
 #endif
 #include <map>
+#include <unordered_set>
 #if defined(__APPLE__) || defined(__MACH__)
 #include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
@@ -315,8 +316,133 @@ float ImgWindow::sDefaultVrWheelRepeatInterval = ImgWindow::kDefaultVrWheelRepea
 static std::vector<std::pair<ImTextureID, int>> s_TexturesPendingDestruction;
 
 #ifdef IMGUI_V192_REFACTOR
-// Helper to safely rebuild the atlas if it gets dirty at runtime.
-// (IMPORTANT: This is required for ImGui v1.92+ since the font atlas is now self-managed, to preserve the semantics of XPLM windows created with ImgWindow on older versions of ImGui where the font atlas is shared across all such windows. This means it should "just work" to swap your legacy ImGui implementation for ImGui v1.92 or later, without having to change your code.)
+// Synchronizes a single ImGui v1.92+ ImTextureData with the active GPU backend (Panel Graphics
+// or OpenGL). Ownership of each GPU handle lives 1-to-1 on ImTextureData::TexID (NEVER on
+// per-window mFontTexture copies), so multiple ImgWindow instances sharing sFontAtlas can
+// never double-destroy a retired XPLMTextureResource or draw a destroyed handle.
+static void SyncImTextureData(ImTextureData* tex)
+{
+    if (!tex) {
+        return;
+    }
+
+    if (tex->Status == ImTextureStatus_WantDestroy) {
+        if (tex->TexID != ImTextureID_Invalid) {
+            ImgWindow::DeleteTexture(tex->TexID);
+            tex->SetTexID(ImTextureID_Invalid);
+        }
+        tex->SetStatus(ImTextureStatus_Destroyed);
+        return;
+    }
+
+    const bool needsCreate = (tex->Status == ImTextureStatus_WantCreate) ||
+                             (tex->Status == ImTextureStatus_OK && tex->TexID == ImTextureID_Invalid);
+    const bool needsUpdate = (tex->Status == ImTextureStatus_WantUpdates);
+    if (!needsCreate && !needsUpdate) {
+        return;
+    }
+
+    if (!tex->Pixels || tex->Width <= 0 || tex->Height <= 0) {
+        return;
+    }
+
+    const size_t pixelCount = static_cast<size_t>(tex->Width) * static_cast<size_t>(tex->Height);
+#if defined(IMGWINDOW_USE_PANEL_GRAPHICS)
+    if (ImgPanelGraphics::IsAvailable()) {
+        // Reuse a static scratch buffer to avoid 4-16 MB heap churn while dragging zoom sliders.
+        // Force RGB to pure white (255) so Panel Graphics straight-alpha blending treats the font
+        // atlas strictly as a pure opacity mask (preventing black edge halos).
+        static std::vector<unsigned char> s_UploadScratch;
+        s_UploadScratch.resize(pixelCount * 4);
+        if (tex->Format == ImTextureFormat_RGBA32) {
+            const unsigned char* src = tex->Pixels;
+            unsigned char* dst = s_UploadScratch.data();
+            for (size_t i = 0; i < pixelCount; ++i) {
+                dst[i * 4 + 0] = 255;
+                dst[i * 4 + 1] = 255;
+                dst[i * 4 + 2] = 255;
+                dst[i * 4 + 3] = src[i * 4 + 3];
+            }
+        } else {
+            const unsigned char* src = tex->Pixels;
+            unsigned char* dst = s_UploadScratch.data();
+            for (size_t i = 0; i < pixelCount; ++i) {
+                dst[i * 4 + 0] = 255;
+                dst[i * 4 + 1] = 255;
+                dst[i * 4 + 2] = 255;
+                dst[i * 4 + 3] = src[i];
+            }
+        }
+
+        const ImTextureID oldID = tex->TexID;
+        const ImTextureID newID = (ImTextureID)(intptr_t)ImgPanelGraphics::CreateTexture(
+            s_UploadScratch.data(), tex->Width, tex->Height);
+        if (newID != ImTextureID_Invalid) {
+            if (oldID != ImTextureID_Invalid) {
+                ImgWindow::DeleteTexture(oldID);
+            }
+            tex->SetTexID(newID);
+            tex->SetStatus(ImTextureStatus_OK);
+        }
+        return;
+    }
+#endif
+
+    // Legacy OpenGL backend: reuse GLuint in-place on updates, allocate on create.
+    GLuint glTextureID = (GLuint)(intptr_t)tex->TexID;
+    if (glTextureID == 0 || !glIsTexture(glTextureID)) {
+        int texNum = 0;
+        XPLMGenerateTextureNumbers(&texNum, 1);
+        glTextureID = static_cast<GLuint>(texNum);
+    }
+
+    XPLMBindTexture2d(static_cast<int>(glTextureID), 0);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    if (tex->Format == ImTextureFormat_RGBA32) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->Width, tex->Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex->Pixels);
+    } else {
+        static std::vector<unsigned char> s_GlUploadScratch;
+        s_GlUploadScratch.resize(pixelCount * 4);
+        const unsigned char* src = tex->Pixels;
+        unsigned char* dst = s_GlUploadScratch.data();
+        for (size_t i = 0; i < pixelCount; ++i) {
+            dst[i * 4 + 0] = 255;
+            dst[i * 4 + 1] = 255;
+            dst[i * 4 + 2] = 255;
+            dst[i * 4 + 3] = src[i];
+        }
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->Width, tex->Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_GlUploadScratch.data());
+    }
+
+    tex->SetTexID((ImTextureID)(intptr_t)glTextureID);
+    tex->SetStatus(ImTextureStatus_OK);
+}
+
+static void SyncAtlasTextures(ImFontAtlas* atlas, ImTextureID& outActiveTexID)
+{
+    if (!atlas) {
+        return;
+    }
+    for (int i = 0; i < atlas->TexList.Size; ++i) {
+        SyncImTextureData(atlas->TexList[i]);
+    }
+    if (atlas->TexData) {
+        // Defensive: sync TexData if it isn't in TexList for any reason
+        SyncImTextureData(atlas->TexData);
+        outActiveTexID = atlas->TexData->TexID;
+    } else {
+        outActiveTexID = (ImTextureID)0;
+    }
+    if (ImgWindow::sFontAtlas && ImgWindow::sFontAtlas->getAtlas() == atlas) {
+        ImgWindow::sFontAtlas->updateTextureTracking(outActiveTexID);
+    }
+}
+
+// Helper to safely rebuild/advance a stealth-mode ImGui v1.92+ font atlas once per cycle.
+// Preserves ImgWindow's shared-atlas semantics across all XPLM windows while honoring
+// ImGui v1.92+'s ImTextureData WantCreate/WantUpdates/WantDestroy lifecycle cleanly.
 void CheckAndRebuildAtlas(ImFontAtlas* atlas, ImTextureID& textureID)
 {
     if (!atlas) {
@@ -327,19 +453,12 @@ void CheckAndRebuildAtlas(ImFontAtlas* atlas, ImTextureID& textureID)
     if (XPLMGetCycleNumber() < ImgWindow::sBlankoutUntilCycle) {
         return;  // Skip checking/rebuilding this frame for now.
     }
-    
-    // Check 1: Is the atlas dirty? (e.g. User added a dynamic font)
-    // Check 2: Is the texture missing? (e.g. X-Plane reloaded)
-    // Check 3: Is the last font unbaked? (e.g. Partial build)
-    bool need_rebuild = !atlas->TexIsBuilt;
 
     // --- V1.92 STEALTH MODE LIFECYCLE FIX ---
     // Because we are using a SHARED or per-window stealth atlas hidden from ImGui's automatic
-    // NewFrame() list, we manually trigger the synchronous CPU build and update the per-atlas
-    // frame state via atlas->Builder->FrameCount. Tracking per-atlas (rather than via a single
-    // global static int) guarantees that fallback per-window atlases and shared sFontAtlas
-    // instances never starve each other in the same X-Plane cycle, and monotonically advances
-    // even during pre-sim frames when XPLMGetCycleNumber() is still 0.
+    // NewFrame() list, we manually trigger the initial CPU build and advance per-atlas frame
+    // state via atlas->Builder->FrameCount so ImGui garbage-collects retired BakedPool entries
+    // and transitions WantDestroyNextFrame -> WantDestroy -> Destroyed cleanly.
     int currentFrame = XPLMGetCycleNumber();
     int lastAtlasFrame = (atlas->Builder != nullptr) ? atlas->Builder->FrameCount : -1;
     if (!atlas->TexIsBuilt || lastAtlasFrame < currentFrame) {
@@ -364,117 +483,14 @@ void CheckAndRebuildAtlas(ImFontAtlas* atlas, ImTextureID& textureID)
             curIo.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
         }
 
-        // Finally, clear the dirty lock and free old texture buffers from CPU memory.
         int nextAtlasFrame = (currentFrame > lastAtlasFrame) ? currentFrame : (lastAtlasFrame + 1);
         ImFontAtlasUpdateNewFrame(atlas, nextAtlasFrame, false);
     }
 
-    // if (!need_rebuild && atlas->TexID.GetTexID()) {
-    //   if (!glIsTexture((GLuint)(uintptr_t)atlas->TexID.GetTexID())) need_rebuild = true;
-#if defined(IMGWINDOW_USE_PANEL_GRAPHICS)
-    if (!need_rebuild) {
-        if (atlas->TexData == nullptr) {
-            need_rebuild = true;
-        } else if (ImgPanelGraphics::IsAvailable()) {
-            if ((void*)(intptr_t)atlas->TexData->GetTexRef().GetTexID() == nullptr) {
-                need_rebuild = true;
-            }
-        } else {
-            if ((GLuint)(uintptr_t)atlas->TexData->GetTexRef().GetTexID() == 0) {
-                need_rebuild = true;
-            }
-        }
-    }
-#else
-    if (!need_rebuild) {
-        if (atlas->TexData == nullptr) {
-            need_rebuild = true;
-        } else if ((GLuint)(uintptr_t)atlas->TexData->GetTexRef().GetTexID() == 0) {
-            need_rebuild = true;
-        }
-    }
-#endif
-
-    if (need_rebuild)
-    {
-        // 2. CPU Rasterize (RGBA32 for stability)
-        ImgFontAtlas::strct_texture_info outInfo;
-        ImgFontAtlas::GetCustomAtlasTextureData(atlas, outInfo);
-
-        // 3. GPU Upload & Link
-        if (outInfo.pixels && outInfo.width > 0 && outInfo.height > 0)
-        {
-#if defined(IMGWINDOW_USE_PANEL_GRAPHICS)
-            if (ImgPanelGraphics::IsAvailable()) {
-                if (textureID != (ImTextureID)0) {
-                    ImgWindow::DeleteTexture(textureID);
-                }
-                
-                std::vector<unsigned char> lin_pixels(outInfo.pixels, outInfo.pixels + (static_cast<size_t>(outInfo.width) * static_cast<size_t>(outInfo.height) * 4));
-                
-                // N.B.: ImGui's font atlas generator can sometimes leave RGB values as black (0,0,0) in otherwise fully transparent areas.
-                // Because X-Plane Panel Graphics uses straight alpha blending, those black pixels would bleed into the semi-transparent,
-                // anti-aliased edges of the fonts, creating horrific muddy/black halos around the text.
-                // By forcing every pixel's RGB to pure white (255), we guarantee such textures act strictly as pure opacity masks,
-                // so the text color comes 100% from the vertex color.
-                // (This loop only runs ONCE when the font atlas is rebuilt, so the CPU cost is negligible. It does NOT run every frame!)
-                for (int i = 0; i < outInfo.width * outInfo.height; i++) {
-                    unsigned char* p = &lin_pixels[static_cast<size_t>(i) * 4];
-                    p[0] = 255;
-                    p[1] = 255;
-                    p[2] = 255;
-                }
-                textureID = (ImTextureID)(intptr_t)ImgPanelGraphics::CreateTexture(lin_pixels.data(), outInfo.width, outInfo.height);
-                
-                // 4. Link
-                if (atlas->TexData) {
-                    atlas->TexData->SetTexID(textureID);
-                }
-                if (ImgWindow::sFontAtlas && ImgWindow::sFontAtlas->getAtlas() == atlas) {
-                    ImgWindow::sFontAtlas->updateTextureTracking(textureID);
-                }
-            } else
-#endif
-            {
-                // OpenGL fallback logic
-                GLuint glTextureID = (GLuint)(intptr_t)textureID;
-                if (glTextureID == 0 || !glIsTexture(glTextureID)) {
-                    int texNum = 0;
-                    XPLMGenerateTextureNumbers(&texNum, 1);
-                    glTextureID = (GLuint)texNum;
-                }
-
-                XPLMBindTexture2d((int)glTextureID, 0);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, outInfo.width, outInfo.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, outInfo.pixels);
-
-                // 4. Link
-                textureID = (ImTextureID)(intptr_t)glTextureID;
-                if (atlas->TexData) {
-                    atlas->TexData->SetTexID(textureID);
-                }
-                if (ImgWindow::sFontAtlas && ImgWindow::sFontAtlas->getAtlas() == atlas) {
-                    ImgWindow::sFontAtlas->updateTextureTracking(textureID);
-                }
-            }
-        }
-        // 5. Safely mark as built to prevent infinite rebuild loops.
-        // We only do this if we actually extracted valid pixels (meaning ImGui actually built it).
-        if (outInfo.pixels) {
-            atlas->TexIsBuilt = true;
-        }
-    }
-    else
-    {
-        if (atlas->TexData && atlas->TexData->GetTexRef().GetTexID() != 0)
-        {
-            ImTextureID currentAtlasId = (ImTextureID)atlas->TexData->GetTexRef().GetTexID();
-            if (textureID != currentAtlasId) {                
-                textureID = currentAtlasId; // Catch up to the active pipeline instantly!
-            }
-        }
+    // Sync all pending WantCreate / WantUpdates / WantDestroy textures owned by this atlas.
+    SyncAtlasTextures(atlas, textureID);
+    if (atlas->TexData && atlas->TexData->Pixels) {
+        atlas->TexIsBuilt = true;
     }
 }
 #endif /* IMGUI_V192_REFACTOR */
@@ -698,10 +714,25 @@ ImgWindow::~ImgWindow()
     }
 #endif /* IMGUI_V192_REFACTOR */
     if (!mFontAtlas) {
-        // if we didn't have an explicit font atlas, destroy the texture safely using our queue.
+        // Destroy private per-window fallback atlas textures safely via our deferred queue.
+#ifdef IMGUI_V192_REFACTOR
+        if (io.Fonts) {
+            for (int i = 0; i < io.Fonts->TexList.Size; ++i) {
+                ImTextureData* tex = io.Fonts->TexList[i];
+                if (tex && tex->TexID != ImTextureID_Invalid) {
+                    ImgWindow::DeleteTexture(tex->TexID);
+                    tex->SetTexID(ImTextureID_Invalid);
+                    tex->SetStatus(ImTextureStatus_Destroyed);
+                }
+            }
+        }
+        mFontTexture = (ImTextureID)0;
+#else
         if (mFontTexture) {
             ImgWindow::DeleteTexture(mFontTexture);
+            mFontTexture = (ImTextureID)0;
         }
+#endif
     }
     ImGui::DestroyContext(mImGuiContext);
     if (prevContext && prevContext != mImGuiContext) {
@@ -1390,6 +1421,23 @@ ImgWindow::RenderImGui(ImDrawData *draw_data)
         io.DisplayFramebufferScale.y != 1.0)
         draw_data->ScaleClipRects(io.DisplayFramebufferScale);
 
+#ifdef IMGUI_V192_REFACTOR
+    // Synchronize any ImTextureData created/updated mid-frame during buildInterface()
+    // (e.g. ImGui v1.92+ dynamic font scaling or atlas growth while dragging a Zoom slider)
+    // BEFORE submitting DrawCalls / OpenGL commands so every TexID is live and up-to-date.
+    ImFontAtlas* renderAtlas = (mFontAtlas && mFontAtlas->getAtlas()) ? mFontAtlas->getAtlas() : io.Fonts;
+    if (renderAtlas) {
+        SyncAtlasTextures(renderAtlas, mFontTexture);
+    }
+    if (draw_data && draw_data->Textures != nullptr) {
+        for (ImTextureData* tex : *draw_data->Textures) {
+            if (tex && tex->Status != ImTextureStatus_OK) {
+                SyncImTextureData(tex);
+            }
+        }
+    }
+#endif
+
     // ImDrawData::CmdLists became ImVector<ImDrawList*> in Dear ImGui v1.89.8+,
     // and CmdListsCount was obsoleted in Dear ImGui v1.93.0.
 #ifdef IMGUI_V190_REFACTOR
@@ -1816,8 +1864,9 @@ ImgWindow::updateImgui()
         int currentCycle = XPLMGetCycleNumber();
         
         s_TexturesPendingDestruction.erase(std::remove_if(s_TexturesPendingDestruction.begin(), s_TexturesPendingDestruction.end(), [currentCycle](const std::pair<ImTextureID, int>& item) {
-            // Only destroy if the cycle that queued it has completely finished
-            if (item.second < currentCycle) {
+            // Wait at least 2 full X-Plane cycles before destroying so all sibling windows
+            // and VR stereo draws referencing the previous handle have completely finished.
+            if ((currentCycle - item.second) >= 2 || currentCycle < item.second) {
 #ifdef IMGWINDOW_USE_PANEL_GRAPHICS
                 if (ImgPanelGraphics::IsAvailable()) {
                     ImgPanelGraphics::DestroyTexture((void*)(intptr_t)item.first);
@@ -3061,6 +3110,7 @@ namespace ImgPanelGraphics {
     static bool s_initialized = false;
     static bool s_available = false;
     static const char* s_fallbackReason = nullptr;
+    static std::unordered_set<void*> s_liveTextures;
 
     static void InitDynamic() {
         if (s_initialized) return;
@@ -3111,12 +3161,23 @@ namespace ImgPanelGraphics {
     }
 
     void* CreateTexture(const unsigned char* rgba_image, int width, int height) {
-        if (s_CreateTexture) return s_CreateTexture(rgba_image, width, height);
-        return nullptr;
+        if (!s_CreateTexture) return nullptr;
+        void* tex_ref = s_CreateTexture(rgba_image, width, height);
+        if (tex_ref != nullptr) {
+            s_liveTextures.insert(tex_ref);
+        }
+        return tex_ref;
     }
 
     void DestroyTexture(void* tex_ref) {
-        if (s_DestroyTexture) s_DestroyTexture(tex_ref);
+        if (!s_DestroyTexture || tex_ref == nullptr) return;
+        auto it = s_liveTextures.find(tex_ref);
+        if (it == s_liveTextures.end()) {
+            // Already destroyed or not owned by ImgPanelGraphics -- skip to prevent XPLM validation crash.
+            return;
+        }
+        s_liveTextures.erase(it);
+        s_DestroyTexture(tex_ref);
     }
 
     void DrawCalls(const XPLMMesh_t* inMesh, int inCount, const XPLMDrawCall_t inDrawCalls[]) {

@@ -48,16 +48,27 @@ ImgFontAtlas::ImgFontAtlas():
 
 ImgFontAtlas::~ImgFontAtlas()
 {
+#ifdef IMGUI_V192_REFACTOR
+    if (mOurAtlas) {
+        for (int i = 0; i < mOurAtlas->TexList.Size; ++i) {
+            ImTextureData* tex = mOurAtlas->TexList[i];
+            if (tex && tex->TexID != ImTextureID_Invalid) {
+                ImgWindow::DeleteTexture(tex->TexID);
+                tex->SetTexID(ImTextureID_Invalid);
+                tex->SetStatus(ImTextureStatus_Destroyed);
+            }
+        }
+        mOurAtlas->Locked = false;
+    }
+    mTextureID = (ImTextureID)0;
+    mTextureBound = false;
+#else
     if (mTextureBound) {
         if (mTextureID != (ImTextureID)0) {
             ImgWindow::DeleteTexture(mTextureID);
             mTextureID = (ImTextureID)0;
         }
         mTextureBound = false;
-    }
-#ifdef IMGUI_V192_REFACTOR
-    if (mOurAtlas) {
-        mOurAtlas->Locked = false;
     }
 #endif
     delete mOurAtlas;
@@ -161,7 +172,11 @@ ImgFontAtlas::bindTexture()
                 p[2] = 255;
             }
             mTextureID = (ImTextureID)(intptr_t)ImgPanelGraphics::CreateTexture(lin_pixels.data(), outInfo.width, outInfo.height);
-            mOurAtlas->TexData->SetTexID(mTextureID);
+            if (mOurAtlas->TexData) {
+                mOurAtlas->TexData->SetTexID(mTextureID);
+                mOurAtlas->TexData->SetStatus(ImTextureStatus_OK);
+            }
+            mTextureBound = (mTextureID != (ImTextureID)0);
         }
 #endif
     } else {
@@ -187,9 +202,13 @@ ImgFontAtlas::bindTexture()
         mOurAtlas->SetTexID((ImTextureID)(intptr_t)gl_tex);
 #else
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, outInfo.width, outInfo.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, outInfo.pixels);
-        mOurAtlas->TexData->SetTexID((ImTextureID)(intptr_t)gl_tex);
+        if (mOurAtlas->TexData) {
+            mOurAtlas->TexData->SetTexID((ImTextureID)(intptr_t)gl_tex);
+            mOurAtlas->TexData->SetStatus(ImTextureStatus_OK);
+        }
 #endif
         mTextureID = (ImTextureID)(intptr_t)gl_tex;
+        mTextureBound = (mTextureID != (ImTextureID)0);
     }
 #else
     int gl_tex = 0;
@@ -214,9 +233,13 @@ ImgFontAtlas::bindTexture()
     mOurAtlas->SetTexID((ImTextureID)(intptr_t)gl_tex);
 #else
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, outInfo.width, outInfo.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, outInfo.pixels);
-    mOurAtlas->TexData->SetTexID((ImTextureID)(intptr_t)gl_tex);
+    if (mOurAtlas->TexData) {
+        mOurAtlas->TexData->SetTexID((ImTextureID)(intptr_t)gl_tex);
+        mOurAtlas->TexData->SetStatus(ImTextureStatus_OK);
+    }
 #endif
     mTextureID = (ImTextureID)(intptr_t)gl_tex;
+    mTextureBound = (mTextureID != (ImTextureID)0);
 #endif
 
     mTextureBound = true;
