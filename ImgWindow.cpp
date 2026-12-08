@@ -296,6 +296,7 @@ constexpr int WND_RESIZE_RIGHT_WIDTH    = 15;
 constexpr int WND_RESIZE_BOTTOM_WIDTH   = 15;
 
 static XPLMDataRef gVrEnabledRef        = nullptr;
+static XPLMDataRef gVrUsing3dMouseRef   = nullptr;
 static XPLMDataRef gModelviewMatrixRef  = nullptr;
 static XPLMDataRef gViewportRef         = nullptr;
 static XPLMDataRef gProjectionMatrixRef = nullptr;
@@ -548,6 +549,7 @@ ImgWindow::ImgWindow(
     static bool first_init=false;
     if (!first_init) {
         gVrEnabledRef = XPLMFindDataRef("sim/graphics/VR/enabled");
+        gVrUsing3dMouseRef = XPLMFindDataRef("sim/graphics/VR/using_3d_mouse");
         gModelviewMatrixRef = XPLMFindDataRef("sim/graphics/view/modelview_matrix");
         gViewportRef = XPLMFindDataRef("sim/graphics/view/viewport");
         gProjectionMatrixRef = XPLMFindDataRef("sim/graphics/view/projection_matrix");
@@ -1675,8 +1677,6 @@ ImgWindow::updateImgui()
         ResetVrCursorWatchdog(false);
         ResetVrWheelGate();
         if (inVR) {
-            mSavedDesktopDragThreshold = (io.MouseDragThreshold > 0.0f) ? io.MouseDragThreshold : 6.0f;
-            io.MouseDragThreshold = 18.0f; // Oblique VR laser tremor tolerance during clicks
             if (bUseImgCursors) {
                 io.MouseDrawCursor = false;
             }
@@ -1685,6 +1685,17 @@ ImgWindow::updateImgui()
 #else
             io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
+        }
+    }
+
+    // Apply oblique 18px laser tremor tolerance strictly to VR wands; keep crisp desktop
+    // drag threshold (6px or host custom) in 2D desktop AND when VR 3D Mouse Cursor is active.
+    const bool inVrWand = IsUsingVrWand();
+    if (inVrWand != mWasVrWand) {
+        mWasVrWand = inVrWand;
+        if (inVrWand) {
+            mSavedDesktopDragThreshold = (io.MouseDragThreshold > 0.0f) ? io.MouseDragThreshold : 6.0f;
+            io.MouseDragThreshold = 18.0f;
         } else {
             io.MouseDragThreshold = mSavedDesktopDragThreshold;
         }
@@ -2465,7 +2476,7 @@ ImgWindow::HandleMouseWheelFuncCB(
     }
 
     float delta = static_cast<float>(clicks);
-    if (inVR) {
+    if (thisWindow->IsUsingVrWand()) {
         const float interval = (thisWindow->mVrWheelRepeatInterval >= 0.0f)
             ? thisWindow->mVrWheelRepeatInterval
             : sDefaultVrWheelRepeatInterval;
@@ -2570,6 +2581,18 @@ ImgWindow::moveForVR()
             XPLMSetWindowPositioningMode(mWindowID, mPreferredLayer, -1);
         }
     }
+}
+
+bool
+ImgWindow::IsUsingVrMouse() const
+{
+    return IsInVR() && (gVrUsing3dMouseRef != nullptr) && (XPLMGetDatai(gVrUsing3dMouseRef) != 0);
+}
+
+bool
+ImgWindow::IsUsingVrWand() const
+{
+    return IsInVR() && !IsUsingVrMouse();
 }
 
 bool

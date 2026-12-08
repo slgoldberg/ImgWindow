@@ -316,6 +316,14 @@ public:
 
     /** Is Window in VR? */
     bool IsInVR () const { return XPLMWindowIsInVR(mWindowID) != 0; }
+
+    /** Returns true when this window is in VR AND X-Plane's 3D VR Mouse Cursor is active
+     *  (sim/graphics/VR/using_3d_mouse == 1). */
+    bool IsUsingVrMouse() const;
+
+    /** Returns true when this window is in VR and the user is interacting via VR laser wands
+     *  (i.e. IsInVR() && !IsUsingVrMouse()). */
+    bool IsUsingVrWand() const;
     
     /** Is Window inside the sim? */
     bool IsInsideSim () const { return !IsPoppedOut() && !IsInVR(); }
@@ -535,11 +543,11 @@ public:
     static void SetDynamicCursorQueryCallback(DynamicCursorQueryFn fn);
     static DynamicCursorQueryFn GetDynamicCursorQueryCallback();
 
-    /** Default minimum interval (in seconds) between emitted VR thumbstick wheel
-     *  notches across all ImgWindow instances (default: 0.15s, ~6.7 notches/sec).
+    /** Default minimum interval (in seconds) between emitted VR wand thumbstick wheel
+     *  notches across all ImgWindow instances (default: 0.06s, ~16.7 notches/sec).
      *  Values <= 0.0f disable VR wheel cadence gating globally.
-     *  Has no effect on 2D desktop mouse wheels or trackpads. */
-    static constexpr float kDefaultVrWheelRepeatInterval = 0.15f;
+     *  Has no effect on 2D desktop mouse wheels, trackpads, or X-Plane's 3D VR Mouse Cursor. */
+    static constexpr float kDefaultVrWheelRepeatInterval = 0.06f;
     static void SetDefaultVrWheelRepeatInterval(float inSeconds);
     static float GetDefaultVrWheelRepeatInterval();
 
@@ -855,6 +863,7 @@ private:
 
     /** VR cursor-leave watchdog (XPLM stops invoking HandleCursorFuncCB when VR ray exits window) */
     bool  mWasInVR                   = false;
+    bool  mWasVrWand                 = false;
     bool  mVrCursorActive            = false;
     int   mVrCursorIdleFrames        = 0;
     float mVrCursorIdleSec           = 0.0f;

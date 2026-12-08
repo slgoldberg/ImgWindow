@@ -13,7 +13,7 @@
 namespace ImgWindowImGeeBridge {
     inline float QueryCurrentImgWindowDiscreteWheelInterval() {
         ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
-        return (w != nullptr && w->IsInVR()) ? 0.60f : 0.0f;
+        return (w != nullptr && w->IsUsingVrWand()) ? 0.40f : 0.0f;
     }
     struct AutoWireDiscreteWheelRatchet {
         AutoWireDiscreteWheelRatchet() {
