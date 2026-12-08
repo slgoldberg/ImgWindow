@@ -1,6 +1,6 @@
 # `ImgWindow v2` Framework: Basic Usage Guide
 
-Welcome to the `ImgWindow` framework! This guide covers the basic usage model for integrating [ImGui](https://github.com/ocornut/imgui) into your C++ X-Plane plugins using XPLM's modern window API.
+Welcome to the `ImgWindow` framework! This guide covers the basic usage model for integrating [Dear ImGui](https://github.com/ocornut/imgui) into your C++ X-Plane plugins using XPLM's modern window API.
 
 To future-proof UI development, Laminar Research introduced the **Panel Graphics** API in X-Plane 12.4.4. This is a modern, general-purpose graphics framework allowing developers to draw 2D interfaces directly through X-Plane's native Vulkan or Metal rendering pipelines, eventually replacing the legacy OpenGL architecture.
 

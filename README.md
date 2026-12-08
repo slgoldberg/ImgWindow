@@ -92,7 +92,7 @@ installed (compatible with ImGui v1.78 WIP through v1.93+, with native support f
 
 ## Components in this Repository
 
-* `ImgWindow` and `ImgFontAtlas` - Wrappers for the [ImGui](https://github.com/ocornut/imgui) immediate mode GUI library.
+* `ImgWindow` and `ImgFontAtlas` - Wrappers for the [Dear ImGui](https://github.com/ocornut/imgui) immediate mode GUI library.
 * **Dynamic X-Plane 12.4.4+ Panel Graphics support** - Enable your build to render ImGui via **Panel Graphics** _or_ **OpenGL fallback**, depending on which version of X-Plane it is loaded on! (I.e., build a single backward-compatible binary for each target platform.)
   - _Note: this includes an option to build with the entire v4.4 SDK, **only** supporting Panel Graphics on X-Plane v12.4.4 and later (**without** backwards compatibility support for OpenGL rendering)._
 * `ImgPanelGraphics::` - Dynamic runtime symbol proxy namespace for zero-dependency backward compatibility (!!). Details within.

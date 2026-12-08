@@ -42,7 +42,7 @@ flowchart LR
 
 ### Why Laminar Doesn't Ship a C++ ImGui Wrapper -- And Where `ImgWindow` Fits In
 
-When **ImGui** (Omar Cornut's immediate-mode C++ graphical user interface library) took the graphics world by storm, X-Plane developers -- and Laminar Research itself -- realized it was the perfect fit for simulator tools and windows.
+When **Dear ImGui** (Omar Cornut's immediate-mode C++ graphical user interface library) took the graphics world by storm, X-Plane developers -- and Laminar Research itself -- realized it was the perfect fit for simulator tools and windows.
 
 Rather than inventing another proprietary widget library to replace `XPWidgets`, Laminar made a smart architectural split:
 * **Laminar Research provides the low-level windowing and GPU rendering hooks** in the X-Plane SDK (`XPLMDisplay`'s Modern Windows API and `XPLMPanelGraphics`).
