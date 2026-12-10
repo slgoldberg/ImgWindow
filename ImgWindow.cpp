@@ -1672,6 +1672,13 @@ ImgWindow::updateImgui()
     // This prevents "phantom stuck cursors" when the mouse exits into the sim, and cleanly
     // invalidates hover states on blur or Alt-Tab.
     const bool inVR = IsInVR();
+    if (!inVR && !IsPoppedOut() && mRight > mLeft && mTop > mBottom) {
+        mHasSavedPreVrGeom = true;
+        mSavedPreVrLeft    = mLeft;
+        mSavedPreVrTop     = mTop;
+        mSavedPreVrRight   = mRight;
+        mSavedPreVrBottom  = mBottom;
+    }
     if (inVR != mWasInVR) {
         mWasInVR = inVR;
         ResetVrCursorWatchdog(false);
@@ -2576,13 +2583,54 @@ ImgWindow::moveForVR()
     // - if we're VR enabled, explicitly move the window to the VR world.
     if (gVrEnabledRef != nullptr && XPLMGetDatai(gVrEnabledRef)) {
         if (!IsInVR()) {
+            if (IsInsideSim()) {
+                int l = 0, t = 0, r = 0, b = 0;
+                GetWindowGeometry(l, t, r, b);
+                if (r > l && t > b) {
+                    mHasSavedPreVrGeom = true;
+                    mSavedPreVrLeft    = l;
+                    mSavedPreVrTop     = t;
+                    mSavedPreVrRight   = r;
+                    mSavedPreVrBottom  = b;
+                }
+            }
             XPLMSetWindowPositioningMode(mWindowID, xplm_WindowVR, 0);
         }
     } else {
         if (IsInVR()) {
-            // Return to free 2D floating positioning (never pass mPreferredLayer,
-            // which is an XPLMWindowLayer and collides with xplm_WindowCenterOnMonitor).
+            // 1. Capture current VR dimensions BEFORE leaving VR.
+            int vrW = 0, vrH = 0;
+            GetWindowGeometryVR(vrW, vrH);
+
+            // 2. Return to free 2D floating positioning (never pass mPreferredLayer,
+            //    which is an XPLMWindowLayer and collides with xplm_WindowCenterOnMonitor).
             XPLMSetWindowPositioningMode(mWindowID, xplm_WindowPositionFree, -1);
+
+            // 3. Re-apply a guaranteed on-screen 2D geometry so X-Plane's stale/invalid
+            //    2D boxel coordinates never leave the window off-screen.
+            const int topMargin = GetEffectiveTopMargin();
+            int l = 0, t = 0, r = 0, b = 0;
+            if (mHasSavedPreVrGeom) {
+                const int w = (vrW > 0) ? vrW : (mSavedPreVrRight - mSavedPreVrLeft);
+                const int h = (vrH > 0) ? vrH : (mSavedPreVrTop - mSavedPreVrBottom);
+                l = mSavedPreVrLeft;
+                t = mSavedPreVrTop;
+                r = l + w;
+                b = t - h;
+            } else {
+                const int w = (vrW > 0) ? vrW : (std::max)(minWidth, 400);
+                const int h = (vrH > 0) ? vrH : (std::max)(minHeight, 300);
+                int mL = 0, mT = 0, mR = 0, mB = 0;
+                GetMainMonitorBoundsGlobal(&mL, &mT, &mR, &mB);
+                const int effTop = mT - topMargin;
+                l = mL + ((mR - mL) - w) / 2;
+                t = mB + ((effTop - mB) + h) / 2;
+                r = l + w;
+                b = t - h;
+            }
+
+            ClampGeometryToScreen(l, t, r, b, minWidth, minHeight, maxWidth, maxHeight, topMargin);
+            SetWindowGeometry(l, t, r, b);
         }
     }
 }

@@ -869,6 +869,13 @@ private:
     float mVrCursorIdleSec           = 0.0f;
     float mSavedDesktopDragThreshold = 6.0f;
 
+    /** Last known valid 2D floating geometry before entering VR (for VR -> 2D restoration) */
+    bool  mHasSavedPreVrGeom         = false;
+    int   mSavedPreVrLeft            = 0;
+    int   mSavedPreVrTop             = 0;
+    int   mSavedPreVrRight           = 0;
+    int   mSavedPreVrBottom          = 0;
+
     /** Unified X/Y VR thumbstick wheel cadence gate (< 0.0f inherits global default) */
     float mVrWheelRepeatInterval = -1.0f;
     float mLastVrWheelTime       = -1.0f;
