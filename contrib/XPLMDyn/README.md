@@ -79,12 +79,18 @@ Every wrapped function `XPLMFoo` exposes three inline entry points inside `names
 - `XPLMDyn::Get_XPLMFoo()` -- cached typed function pointer (`nullptr` if unavailable on host X-Plane).
 - `XPLMDyn::XPLMFoo(...)` -- safe wrapper that calls through the cached pointer (no-op / safe sentinel return if unavailable).
 
+### Important Usage Notes & Requirements
+- **Language & Baseline Floor:** Header-only **C++11+** (not plain C); assumes a baseline floor of `XPLM300` (X-Plane 11.10+) and dynamically wraps all `161` official APIs introduced in `XPLM 301` through `XPLM 440` (`XPLMDYN_MAX_SDK_VERSION == 440`, verified against official **`XPSDK 4.4.0-r2`**).
+- **Lifecycle Rule:** Do not call `XPLMDyn::...` inside a C++ global static constructor before `XPluginStart()` -- XPLM symbol resolution and `XPLMGetVersions()` are only valid once X-Plane enters `XPluginStart()`.
+- **Pure XPLM (Zero OS Dependencies):** Functions like `XPLMDyn::XPLMGetModifierKeys()` resolve the pure `XPLM 440` symbol without pulling in platform OS libraries (unlike `ImgWindow::GetModifierKeys()`, which adds macOS/Windows XP11 fallbacks). Check `Has_XPLMGetModifierKeys()` on older X-Plane builds.
+- **Note on `XPLMCustomizeAvionics_t`:** Unlike `XPLMWeatherInfo_t`, `XPLMCreateWindow_t`, and `XPLMCreateAvionics_t` (which are strictly append-only across tiers), Laminar inserted 9 callbacks *before* `refcon` in `XPLMCustomizeAvionics_t` in `XPLM 410`. Use `XPLMCustomizeAvionics_t_400` when `!Has410()` and `XPLMCustomizeAvionics_t_410` / `_440` when `Has410()`.
+
 ---
 
 ## Verification & Compatibility
-Verified warning-clean under strict Clang (`-std=c++11` and `-std=c++17`, `-Wall -Wextra -Wpedantic -Wshadow -Wunused-parameter -Wsign-conversion -Wfloat-equal -Werror`) with compile-time `static_assert(sizeof/offsetof)` ABI parity and `nm -u` zero-`dlopen` link checks across:
+Verified warning-clean under strict Clang (`-std=c++11` and `-std=c++17`, `-Wall -Wextra -Wpedantic -Wshadow -Wunused-parameter -Wsign-conversion -Wfloat-equal -Werror`) with compile-time `static_assert(sizeof/offsetof)` ABI parity against official **`XPSDK 4.4.0-r2`** and `nm -u` zero-`dlopen` link checks across:
 - Legacy XP11 `SDK 3.x` headers (`XPLM301` only)
-- `SDK 4.4` with `-DXPLM301` only
-- `SDK 4.4` with `-DXPLM200..400` (`FlyWithLua` baseline)
-- `SDK 4.4` with `-DXPLM200..430` + `using namespace std;` + Windows `min`/`max` macros (`ABC` baseline)
-- `SDK 4.4` with full `-DXPLM200..440` + pre-included `XPLMWeather.h`, `XPLMSound.h`, `XPLMPanelGraphics.h`
+- Official `XPSDK 4.4.0-r2` with `-DXPLM301` only
+- Official `XPSDK 4.4.0-r2` with `-DXPLM200..400` (`FlyWithLua` baseline)
+- Official `XPSDK 4.4.0-r2` with `-DXPLM200..430` + `using namespace std;` + Windows `min`/`max` macros (`ABC` baseline)
+- Official `XPSDK 4.4.0-r2` with full `-DXPLM200..440` + pre-included `XPLMWeather.h`, `XPLMSound.h`, `XPLMPanelGraphics.h`

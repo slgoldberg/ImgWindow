@@ -229,6 +229,29 @@ struct XPLMCustomizeAvionics_t_440 {
     XPLMWindowContentType    contentType;
 };
 
+// Note: XPLMCustomizeAvionics_t inserted 9 callback fields BEFORE refcon in
+// XPLM 410 (not strictly append-only across 400 -> 410). Use _400 on XP 12.0
+// (XPLMVersion() < 410) and _410 / _440 on XP 12.1+ (Has410()).
+inline void InitCustomizeAvionics(XPLMCustomizeAvionics_t_400* params) {
+    if (params == nullptr) return;
+    std::memset(params, 0, sizeof(*params));
+    params->structSize = static_cast<int>(sizeof(XPLMCustomizeAvionics_t_400));
+}
+
+inline void InitCustomizeAvionics(XPLMCustomizeAvionics_t_410* params) {
+    if (params == nullptr) return;
+    std::memset(params, 0, sizeof(*params));
+    params->structSize = static_cast<int>(sizeof(XPLMCustomizeAvionics_t_410));
+}
+
+inline void InitCustomizeAvionics(XPLMCustomizeAvionics_t_440* params) {
+    if (params == nullptr) return;
+    std::memset(params, 0, sizeof(*params));
+    params->structSize = Has440()
+        ? static_cast<int>(sizeof(XPLMCustomizeAvionics_t_440))
+        : static_cast<int>(sizeof(XPLMCustomizeAvionics_t_410));
+}
+
 // ---------------------------------------------------------------------------
 // Versioned Structs: XPLMCreateAvionics_t (410 / 440)
 // ---------------------------------------------------------------------------
@@ -294,6 +317,18 @@ inline int CreateAvionicsStructSize() {
     return Has440()
         ? static_cast<int>(sizeof(XPLMCreateAvionics_t_440))
         : static_cast<int>(sizeof(XPLMCreateAvionics_t_410));
+}
+
+inline void InitCreateAvionics(XPLMCreateAvionics_t_410* params) {
+    if (params == nullptr) return;
+    std::memset(params, 0, sizeof(*params));
+    params->structSize = static_cast<int>(sizeof(XPLMCreateAvionics_t_410));
+}
+
+inline void InitCreateAvionics(XPLMCreateAvionics_t_440* params) {
+    if (params == nullptr) return;
+    std::memset(params, 0, sizeof(*params));
+    params->structSize = CreateAvionicsStructSize();
 }
 
 // ---------------------------------------------------------------------------

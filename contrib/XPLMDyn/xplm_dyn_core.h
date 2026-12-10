@@ -26,8 +26,9 @@
 #include <cstdint>
 #include <cstring>
 
-#define XPLMDYN_VERSION     "0.1.0"
-#define XPLMDYN_VERSION_NUM 100
+#define XPLMDYN_VERSION         "0.1.0"
+#define XPLMDYN_VERSION_NUM     100
+#define XPLMDYN_MAX_SDK_VERSION 440
 
 namespace XPLMDyn {
 

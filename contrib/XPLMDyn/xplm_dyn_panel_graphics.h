@@ -128,6 +128,7 @@ struct XPLMCreateSVT_t {
 typedef void * XPLMSVTDisplayRef;
 
 struct XPLMSVTCustomData_t {
+    int structSize;
     float pitchDeg;
     float rollDeg;
     float headingMagDeg;
@@ -141,13 +142,14 @@ struct XPLMSVTCustomData_t {
 
 enum {
     xplm_Map_Nexrad = 1,
-    xplm_Map_IR = 2,
-    xplm_Map_Topo = 4,
-    xplm_Map_Terrain = 8,
-    xplm_Map_Water = 16,
-    xplm_Map_EGPWS = 32,
-    xplm_Map_raw_elev = 64,
-    xplm_Map_safe_taxi = 128
+    xplm_Map_clouds = 2,
+    xplm_Map_color_IR = 4,
+    xplm_Map_Topo = 8,
+    xplm_Map_Terrain = 16,
+    xplm_Map_Water = 32,
+    xplm_Map_EGPWS = 64,
+    xplm_Map_raw_elev = 128,
+    xplm_Map_safe_taxi = 256
 };
 
 typedef int XPLMMapLayers;
