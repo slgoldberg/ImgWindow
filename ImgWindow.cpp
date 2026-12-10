@@ -2574,11 +2574,15 @@ ImgWindow::moveForVR()
 {
     // if we're trying to display the window, check the state of the VR flag
     // - if we're VR enabled, explicitly move the window to the VR world.
-    if (XPLMGetDatai(gVrEnabledRef)) {
-        XPLMSetWindowPositioningMode(mWindowID, xplm_WindowVR, 0);
+    if (gVrEnabledRef != nullptr && XPLMGetDatai(gVrEnabledRef)) {
+        if (!IsInVR()) {
+            XPLMSetWindowPositioningMode(mWindowID, xplm_WindowVR, 0);
+        }
     } else {
         if (IsInVR()) {
-            XPLMSetWindowPositioningMode(mWindowID, mPreferredLayer, -1);
+            // Return to free 2D floating positioning (never pass mPreferredLayer,
+            // which is an XPLMWindowLayer and collides with xplm_WindowCenterOnMonitor).
+            XPLMSetWindowPositioningMode(mWindowID, xplm_WindowPositionFree, -1);
         }
     }
 }
