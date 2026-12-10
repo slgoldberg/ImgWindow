@@ -1,17 +1,17 @@
 /*
- * XPLMDyn -- XPLMNavigation.h Dynamic APIs (XPLM 410)
+ * DynaXPLM -- XPLMNavigation.h Dynamic APIs (XPLM 410)
  *
  * Covers all 13 X-Plane 12 FMS Flight Plan APIs + XPLMNavFlightPlan enum.
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_NAVIGATION_H
-#define XPLM_DYN_NAVIGATION_H
+#ifndef DYNA_XPLM_NAVIGATION_H
+#define DYNA_XPLM_NAVIGATION_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 #include "XPLMNavigation.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 enum {
     xplm_Fpl_Pilot_Primary                   = 0,
@@ -199,6 +199,6 @@ inline unsigned int XPLMSaveFMSFlightPlan(int inDevice, char* inBuffer, unsigned
     return (fn != nullptr) ? fn(inDevice, inBuffer, inBufferLen) : 0u;
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_NAVIGATION_H
+#endif // DYNA_XPLM_NAVIGATION_H

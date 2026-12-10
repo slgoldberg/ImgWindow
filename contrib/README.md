@@ -6,7 +6,7 @@ Welcome to the `contrib/` directory of **ImgWindow**.
 
 * **`contrib.h` (Community Umbrella Header):** Pulls in all bundled packages inside `contrib/` (via `contrib/includes.h`).
 * **`contrib/ImGee/` (Inaugural Flagship Toolkit, via `contrib/imgee.h`):** Houses **[ImGee](https://github.com/slgoldberg/ImGee)** (`v1.6.0`, [`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee) -- live visual catalog at [slgoldberg.github.io/ImGee](https://slgoldberg.github.io/ImGee/) & live browser playground at [slgoldberg.github.io/ImGee/playground](https://slgoldberg.github.io/ImGee/playground/)), a 100% generic, standalone ImGui UI toolkit bundled here as a git submodule for `ImgWindow` users out of the box.
-* **`contrib/XPLMDyn/` (Version-Safe Dynamic XPLM Loader, via `contrib/XPLMDyn/xplm_dyn.h`):** Pure header-only C++11 dynamic loader (`160+` APIs across `XPLM 301`-`440`) with zero `ImgWindow`/ImGui dependency, lazy `XPLMFindSymbol()` caching, and explicit ABI-versioned structs (`XPLMWeatherInfo_t_400`/`420`/`440`, `XPLMCreateWindow_t_301`/`440`, `XPLMCustomizeAvionics_t_400`/`410`/`440`, `XPLMCreateAvionics_t_410`/`440`) so plugins stay backward-compatible with XP11 / older XP12 without defining `-DXPLM440`. See [contrib/XPLMDyn/README.md](XPLMDyn/README.md).
+* **`contrib/DynaXPLM/` (Header-Only Runtime Linker for the X-Plane SDK, via `contrib/DynaXPLM/DynaXPLM.h`):** Pure header-only C++11 runtime linker (`161` APIs across `XPLM 301`-`440`, verified against official `XPSDK 4.4.0-r2`) with zero `ImgWindow`/ImGui dependency, `dyna::XPLM...(...)` short namespace, lazy `XPLMFindSymbol()` caching, and version-adaptive `Init*()` helpers (`XPLMWeatherInfo_t`, `XPLMCreateWindow_t`, `XPLMCustomizeAvionics_t`, `XPLMCreateAvionics_t`) so plugins stay backward-compatible with XP11 / older XP12 without defining `-DXPLM440`. See [contrib/DynaXPLM/README.md](DynaXPLM/README.md).
 * **Future Community Packages (`contrib/<PackageName>/`):** Third-party developers are welcome to submit independent packages under `contrib/` without coupling them to `ImgWindow` core or `ImGee`.
 
 ---
@@ -105,10 +105,11 @@ ImgWindow/
     │   ├── widgets/                       # Immediate-mode controls, Menu Strips, file dialogs & vector icons
     │   └── themes/                        # Curated color palettes (Charcoal, Rusty, Paper Light)
     │
-    ├── XPLMDyn/                           # Package 2: Version-Safe Dynamic XPLM Loader (XPLM 301-440)
-    │   ├── xplm_dyn.h                     # Single-include pure header-only C++11 umbrella (zero ImGui dep)
-    │   ├── xplm_dyn_*.h                   # Modular per-domain headers (core, data_access, weather, nav, display, ...)
-    │   ├── tools/gen_panel_graphics.py    # Dev-time generator for xplm_dyn_panel_graphics.h
+    ├── DynaXPLM/                          # Package 2: Header-Only Runtime Linker for X-Plane SDK (301-440)
+    │   ├── DynaXPLM.h                     # Single-include umbrella (dyna::XPLM... / DynaXPLM::XPLM...)
+    │   ├── dyna_XPLM*.h                   # 11 modular headers mirroring Laminar's XPLM*.h names 1-to-1
+    │   ├── tests/test_dyna_xplm.cpp       # Compile-time ABI parity + mock-runtime unit tests
+    │   ├── tools/gen_panel_graphics.py    # Dev-time generator for dyna_XPLMPanelGraphics.h
     │   └── README.md                      # Quick start & module map
     │
     ├── extensions/                        # Backward-Compatible Forwarding Headers

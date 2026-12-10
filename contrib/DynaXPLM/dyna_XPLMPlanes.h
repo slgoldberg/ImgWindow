@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- XPLMPlanes.h Dynamic APIs (XPLM 430)
+ * DynaXPLM -- XPLMPlanes.h Dynamic APIs (XPLM 430)
  *
  * Covers JSON flight initialization & updates:
  *   - XPLMInitResult enum
@@ -8,12 +8,12 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_PLANES_H
-#define XPLM_DYN_PLANES_H
+#ifndef DYNA_XPLM_PLANES_H
+#define DYNA_XPLM_PLANES_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 enum {
     xplm_Init_Success                        = 0,
@@ -50,6 +50,6 @@ inline XPLMInitResult XPLMUpdateFlight(const char* inJsonData) {
     return (fn != nullptr) ? fn(inJsonData) : xplm_Init_Invalid;
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_PLANES_H
+#endif // DYNA_XPLM_PLANES_H

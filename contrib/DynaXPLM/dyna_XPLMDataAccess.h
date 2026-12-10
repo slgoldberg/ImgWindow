@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- XPLMDataAccess.h Dynamic APIs (XPLM 400)
+ * DynaXPLM -- XPLMDataAccess.h Dynamic APIs (XPLM 400)
  *
  * Covers X-Plane 12 DataRef inspection:
  *   - XPLMCountDataRefs
@@ -8,16 +8,16 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_DATA_ACCESS_H
-#define XPLM_DYN_DATA_ACCESS_H
+#ifndef DYNA_XPLM_DATA_ACCESS_H
+#define DYNA_XPLM_DATA_ACCESS_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 // XPLMDataRefInfo_t (introduced in XPLM400, unchanged through XPLM440).
 // Aliases ::XPLMDataRefInfo_t when XPLM400 is defined at compile time so callers
-// can pass either ::XPLMDataRefInfo_t* or XPLMDyn::XPLMDataRefInfo_t* seamlessly.
+// can pass either ::XPLMDataRefInfo_t* or DynaXPLM::XPLMDataRefInfo_t* seamlessly.
 #if defined(XPLM400)
 typedef ::XPLMDataRefInfo_t XPLMDataRefInfo_t;
 #else
@@ -94,6 +94,6 @@ inline bool GetDataRefInfoSafe(XPLMDataRef inDataRef, XPLMDataRefInfo_t* outInfo
     return true;
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_DATA_ACCESS_H
+#endif // DYNA_XPLM_DATA_ACCESS_H

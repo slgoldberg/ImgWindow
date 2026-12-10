@@ -1,22 +1,22 @@
 /*
- * XPLMDyn -- XPLMPanelGraphics.h Dynamic APIs (XPLM 440)
+ * DynaXPLM -- XPLMPanelGraphics.h Dynamic APIs (XPLM 440)
  *
  * Auto-generated from Laminar XPLMPanelGraphics.h (83 APIs).
- * Do NOT hand-edit -- re-run contrib/XPLMDyn/tools/gen_panel_graphics.py
+ * Do NOT hand-edit -- re-run contrib/DynaXPLM/tools/gen_panel_graphics.py
  * against Laminar's official XPLMPanelGraphics.h to update.
  *
  * Does NOT require #include "XPLMPanelGraphics.h" or -DXPLM440=1.
- * Check XPLMDyn::HasSafePanelGraphics() before calling on XP 12.4.4b1/b2.
+ * Check DynaXPLM::HasSafePanelGraphics() before calling on XP 12.4.4b1/b2.
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_PANEL_GRAPHICS_H
-#define XPLM_DYN_PANEL_GRAPHICS_H
+#ifndef DYNA_XPLM_PANEL_GRAPHICS_H
+#define DYNA_XPLM_PANEL_GRAPHICS_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 #include "XPLMDisplay.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 // ---------------------------------------------------------------------------
 // Panel Graphics Types, Enums & Structs (XPLM 440)
@@ -1128,6 +1128,6 @@ inline void XPLMDrawCalls(const XPLMMesh_t * inMesh, int inCount, const XPLMDraw
     if (fn != nullptr) fn(inMesh, inCount, inDrawCalls);
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_PANEL_GRAPHICS_H
+#endif // DYNA_XPLM_PANEL_GRAPHICS_H

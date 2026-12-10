@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- XPLMSound.h Dynamic APIs (XPLM 400)
+ * DynaXPLM -- XPLMSound.h Dynamic APIs (XPLM 400)
  *
  * Covers X-Plane 12 PCM audio bus playback & 3D spatial controls (plus
  * XPLMGetFMODStudio / XPLMGetFMODChannelGroup when _FMOD_COMMON_H is defined).
@@ -8,12 +8,12 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_SOUND_H
-#define XPLM_DYN_SOUND_H
+#ifndef DYNA_XPLM_SOUND_H
+#define DYNA_XPLM_SOUND_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 enum {
     xplm_AudioRadioCom1                      = 0,
@@ -207,6 +207,6 @@ inline FMOD_RESULT XPLMSetAudioCone(
         : static_cast<FMOD_RESULT>(kFmodUnavailable);
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_SOUND_H
+#endif // DYNA_XPLM_SOUND_H

@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- XPLMDisplay.h Dynamic APIs (XPLM 301 / 400 / 410 / 430 / 440)
+ * DynaXPLM -- XPLMDisplay.h Dynamic APIs (XPLM 301 / 400 / 410 / 430 / 440)
  *
  * Covers:
  *   - VR window APIs (301): XPLMGetWindowGeometryVR, XPLMSetWindowGeometryVR, XPLMWindowIsInVR
@@ -12,14 +12,14 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_DISPLAY_H
-#define XPLM_DYN_DISPLAY_H
+#ifndef DYNA_XPLM_DISPLAY_H
+#define DYNA_XPLM_DISPLAY_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 #include "XPLMDisplay.h"
 #include "XPLMScenery.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 // XPLM 302 drawing phase
 enum {
@@ -849,6 +849,6 @@ inline void XPLMSetAvionicsGeometryOS(XPLMAvionicsID inHandle,
     if (fn != nullptr) fn(inHandle, inLeft, inTop, inRight, inBottom);
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_DISPLAY_H
+#endif // DYNA_XPLM_DISPLAY_H

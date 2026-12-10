@@ -1,16 +1,16 @@
 /*
- * XPLMDyn -- XPLMUtilities.h Dynamic APIs & Constants (XPLM 400 / 440)
+ * DynaXPLM -- XPLMUtilities.h Dynamic APIs & Constants (XPLM 400 / 440)
  *
  * Covers xplm_Language_Ukrainian (XPLM 400) and XPLMGetProLicenseStatus (XPLM 440).
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_UTILITIES_H
-#define XPLM_DYN_UTILITIES_H
+#ifndef DYNA_XPLM_UTILITIES_H
+#define DYNA_XPLM_UTILITIES_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 enum {
     xplm_Language_Ukrainian                  = 11
@@ -39,6 +39,6 @@ inline XPLMProLicenseStatus XPLMGetProLicenseStatus() {
     return (fn != nullptr) ? fn() : xplm_ProLicense_Unknown;
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_UTILITIES_H
+#endif // DYNA_XPLM_UTILITIES_H

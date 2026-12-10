@@ -1,15 +1,15 @@
 /*
- * XPLMDyn -- XPLMPlugin.h Dynamic APIs & Messages (XPLM 301 - 440)
+ * DynaXPLM -- XPLMPlugin.h Dynamic APIs & Messages (XPLM 301 - 440)
  *
  * Covers plugin message IDs (VR, release planes, FMOD banks, DataRefs added,
  * weather delivered, pro license changed) and XPLM 440's XPLMReloadThisPlugin.
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_PLUGIN_H
-#define XPLM_DYN_PLUGIN_H
+#ifndef DYNA_XPLM_PLUGIN_H
+#define DYNA_XPLM_PLUGIN_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 #include "XPLMPlugin.h"
 
 // Macro-safe XPLM message constants (defined if missing from baseline headers).
@@ -38,7 +38,7 @@
 #define XPLM_MSG_PRO_LICENSE_CHANGED 116
 #endif
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 static constexpr int kMsgEnteredVR          = 109;
 static constexpr int kMsgExitingVR          = 110;
@@ -67,6 +67,6 @@ inline void XPLMReloadThisPlugin(int forReplacement) {
     }
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_PLUGIN_H
+#endif // DYNA_XPLM_PLUGIN_H

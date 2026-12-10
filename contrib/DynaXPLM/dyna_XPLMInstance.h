@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- XPLMInstance.h & XPLMScenery.h Dynamic APIs (XPLM 420 / 440)
+ * DynaXPLM -- XPLMInstance.h & XPLMScenery.h Dynamic APIs (XPLM 420 / 440)
  *
  * Covers XPLMDrawInfoDouble_t, XPLMInstanceSetAutoShift,
  * XPLMInstanceSetPositionDouble (420), plus XPLMCoordinateSpace_t,
@@ -8,14 +8,14 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_INSTANCE_H
-#define XPLM_DYN_INSTANCE_H
+#ifndef DYNA_XPLM_INSTANCE_H
+#define DYNA_XPLM_INSTANCE_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 #include "XPLMScenery.h"
 #include "XPLMInstance.h"
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 // XPLM 420 double-precision draw info (XPLMScenery.h)
 #if defined(XPLM420)
@@ -134,6 +134,6 @@ inline void XPLMInstanceSetCoordinateSpace(
     if (fn != nullptr) fn(instance, space, aircraft_index);
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_INSTANCE_H
+#endif // DYNA_XPLM_INSTANCE_H

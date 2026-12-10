@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- XPLMWeather.h Dynamic APIs (XPLM 400 / 420 / 440)
+ * DynaXPLM -- XPLMWeather.h Dynamic APIs (XPLM 400 / 420 / 440)
  *
  * Covers all 8 XPLMWeather APIs plus explicit ABI-versioned structs for
  * XPLMWeatherInfo_t (which grew in XPLM 420 and again in XPLM 440):
@@ -13,10 +13,10 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_WEATHER_H
-#define XPLM_DYN_WEATHER_H
+#ifndef DYNA_XPLM_WEATHER_H
+#define DYNA_XPLM_WEATHER_H
 
-#include "xplm_dyn_core.h"
+#include "dyna_XPLMCore.h"
 
 // Macro-safe constants (define official Laminar macros if not already defined).
 #ifndef XPLM_NUM_WIND_LAYERS
@@ -41,7 +41,7 @@
 #define XPLM_DEFAULT_WXR_LIMIT_MSL_FT 10000
 #endif
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 static constexpr int kNumWindLayers        = 13;
 static constexpr int kNumCloudLayers       = 3;
@@ -358,6 +358,6 @@ inline void XPLMEraseWeatherAtAirport(const char* airport_id) {
     if (fn != nullptr) fn(airport_id);
 }
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_WEATHER_H
+#endif // DYNA_XPLM_WEATHER_H

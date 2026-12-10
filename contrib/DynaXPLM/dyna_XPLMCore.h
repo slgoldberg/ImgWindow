@@ -1,5 +1,5 @@
 /*
- * XPLMDyn -- Version-Safe Dynamic XPLM Loader (Core)
+ * DynaXPLM -- Version-Safe Dynamic XPLM Loader (Core)
  *
  * Pure header-only C++11 dynamic symbol loader and version-delta ABI header
  * for X-Plane's XPLM SDK (XPLM 301 through XPLM 440+).
@@ -16,8 +16,8 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef XPLM_DYN_CORE_H
-#define XPLM_DYN_CORE_H
+#ifndef DYNA_XPLM_CORE_H
+#define DYNA_XPLM_CORE_H
 
 #include "XPLMDefs.h"
 #include "XPLMUtilities.h"
@@ -26,11 +26,11 @@
 #include <cstdint>
 #include <cstring>
 
-#define XPLMDYN_VERSION         "0.1.0"
-#define XPLMDYN_VERSION_NUM     100
-#define XPLMDYN_MAX_SDK_VERSION 440
+#define DYNAXPLM_VERSION         "0.1.0"
+#define DYNAXPLM_VERSION_NUM     100
+#define DYNAXPLM_MAX_SDK_VERSION 440
 
-namespace XPLMDyn {
+namespace DynaXPLM {
 
 namespace Detail {
 
@@ -38,7 +38,7 @@ namespace Detail {
     template <typename FnPtr>
     inline FnPtr FindSymbol(const char* symbolName) {
         static_assert(sizeof(FnPtr) == sizeof(void*),
-                      "XPLMDyn requires a flat pointer model");
+                      "DynaXPLM requires a flat pointer model");
         void* sym = ::XPLMFindSymbol(symbolName);
         FnPtr fn = nullptr;
         if (sym != nullptr) {
@@ -159,6 +159,10 @@ struct FixedString150_t {
 };
 typedef FixedString150_t XPLMFixedString150_t;
 
-} // namespace XPLMDyn
+} // namespace DynaXPLM
 
-#endif // XPLM_DYN_CORE_H
+#ifndef DYNAXPLM_NO_SHORT_NAMESPACE
+namespace dyna = DynaXPLM;
+#endif
+
+#endif // DYNA_XPLM_CORE_H
