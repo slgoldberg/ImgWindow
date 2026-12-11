@@ -295,9 +295,6 @@ static XPLMDataRef gViewportRef         = nullptr;
 static XPLMDataRef gProjectionMatrixRef = nullptr;
 static XPLMDataRef gFrameRatePeriodRef  = nullptr;
 
-#if defined(IMGWINDOW_USE_PANEL_GRAPHICS)
-#endif
-
 std::shared_ptr<ImgFontAtlas> ImgWindow::sFontAtlas;
 ImgWindow* ImgWindow::s_CurrentBuildingWindow = nullptr;
 int ImgWindow::sBlankoutUntilCycle = 0;
@@ -631,8 +628,11 @@ ImgWindow::ImgWindow(
     } else 
 #endif
     {
-        XPLMCreateWindow_t windowParams = {};
-        windowParams.structSize = sizeof(windowParams);
+        // Always pass the exact XPLM301 struct layout on the OpenGL fallback path so
+        // hosts that define -DXPLM440=1 for unrelated APIs never pass an oversized
+        // 440 structSize to XP 11.20 - 12.4.3 (which would reject it and return NULL).
+        dyna::XPLMCreateWindow_t_301 windowParams = {};
+        windowParams.structSize = static_cast<int>(sizeof(dyna::XPLMCreateWindow_t_301));
         windowParams.left = left;
         windowParams.top = top;
         windowParams.right = right;
@@ -647,7 +647,7 @@ ImgWindow::ImgWindow(
         windowParams.decorateAsFloatingWindow = decoration;
         windowParams.layer = layer;
         windowParams.handleRightClickFunc = HandleRightClickFuncCB;
-        mWindowID = XPLMCreateWindowEx(&windowParams);
+        mWindowID = dyna::XPLMCreateWindowEx(&windowParams);
     }
 
     mBaselineWidth = right - left;
