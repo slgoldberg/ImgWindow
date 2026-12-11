@@ -6,6 +6,10 @@
  * XPLMInstanceObject_t, XPLMCreateInstance_t, XPLMCreateInstanceEx, and
  * XPLMInstanceSetCoordinateSpace (440).
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_INSTANCE_H

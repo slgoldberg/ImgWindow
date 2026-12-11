@@ -1,5 +1,7 @@
 # `DynaXPLM` -- Header-Only Runtime Linker for the X-Plane SDK
 
+**Copyright (c) 2026 Steven L. Goldberg (`@slgoldberg`)** -- Conceived, architected, and maintained by Steven L. Goldberg *(developed with AI pair-programming assistance from Google Gemini / Antigravity)*. Released under the **BSD 3-Clause License**.
+
 **`DynaXPLM`** is a pure header-only C++11 runtime linker for X-Plane's XPLM SDK (`XPLM 301` through `XPLM 440+`, verified against official **`XPSDK 4.4.0-r2`**) -- think **Volk / GLAD for X-Plane**.
 
 It has **zero dependency on `ImgWindow` or `ImGui`** and requires **zero `.cpp` files** in your CMake, Makefile, or Xcode build.

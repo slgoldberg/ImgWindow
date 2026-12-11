@@ -6,6 +6,10 @@
  *
  * Does NOT require #include "XPLMSound.h" (works even on SDK 3.x headers).
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_SOUND_H

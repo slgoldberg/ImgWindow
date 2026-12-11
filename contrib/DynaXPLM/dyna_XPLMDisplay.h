@@ -10,6 +10,10 @@
  *   - Full Avionics APIs (400 / 410 / 430 / 440) + versioned XPLMCustomizeAvionics_t (400/410/440)
  *     and XPLMCreateAvionics_t (410/440) + structSize helpers
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_DISPLAY_H

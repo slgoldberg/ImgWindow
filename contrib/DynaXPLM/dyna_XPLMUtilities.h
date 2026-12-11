@@ -3,6 +3,10 @@
  *
  * Covers xplm_Language_Ukrainian (XPLM 400) and XPLMGetProLicenseStatus (XPLM 440).
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_UTILITIES_H

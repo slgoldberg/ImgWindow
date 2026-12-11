@@ -4,6 +4,10 @@
  * Covers plugin message IDs (VR, release planes, FMOD banks, DataRefs added,
  * weather delivered, pro license changed) and XPLM 440's XPLMReloadThisPlugin.
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_PLUGIN_H

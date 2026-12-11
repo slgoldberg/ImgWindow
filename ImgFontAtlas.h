@@ -138,97 +138,26 @@ private:
  */
 #if defined(IMGWINDOW_USE_PANEL_GRAPHICS)
 
-#if !defined(XPLM440)
+// =========================================================================
+// Dynamic X-Plane 12.4.4+ Panel Graphics Bridge (Powered by DynaXPLM)
+// =========================================================================
+// Uses vendored contrib/DynaXPLM/ headers so plugins can compile cleanly
+// with or without -DXPLM440=1 (preserving XP11 / older XP12 OpenGL fallback)
+// without duplicating hand-spoofed SDK 4.4 structs or XPLMFindSymbol calls.
 
-#include <stdint.h>
-#include <XPLMDisplay.h> // Localized dependency for the spoofed window structs
-
-// Define required types if NOT compiling against SDK v4.4!
-// Note that these definitions below come directly from the XPLM v4.4 SDK
-// header files, and are only used if the user has defined
-// IMGWINDOW_USE_PANEL_GRAPHICS but is compiling against an older SDK, so
-// that the code can still compile and link against the older SDK, and
-// dynamically bind to the panel graphics library if it's available at
-// runtime.
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef enum {
-    xplm_WindowContentTypeOpenGL             = 0,
-    xplm_WindowContentTypePanelGraphics      = 1,
-    xplm_WindowContentTypeBrowser            = 2
-} XPLMWindowContentType;
-
-typedef struct {
-     void *                    tex_ref;
-     float                     scissors[4];
-     int                       idx_offset;
-     int                       element_count;
-     int                       vtx_offset;
-} XPLMDrawCall_t;
-
-typedef struct {
-     float                     x;
-     float                     y;
-     float                     s;
-     float                     t;
-} XPLMTextureVertex_t;
-
-typedef struct {
-     int                       vertex_count;
-     const float *             vertices;
-     int                       index_count;
-     const uint16_t*           indices;
-} XPLMMesh_t;
-
-// Spoofed struct to allow creation of Panel Graphics windows
-// on older SDKs that don't have the new fields.
-// This precisely mirrors the layout of XPLMCreateWindow_t in SDK 4.40 on 64-bit systems.
-struct SpoofedXPLMCreateWindow_t_440 {
-    int                       structSize;
-    int                       left;
-    int                       top;
-    int                       right;
-    int                       bottom;
-    int                       visible;
-    XPLMDrawWindow_f          drawWindowFunc;
-    XPLMHandleMouseClick_f    handleMouseClickFunc;
-    XPLMHandleKey_f           handleKeyFunc;
-    XPLMHandleCursor_f        handleCursorFunc;
-    XPLMHandleMouseWheel_f    handleMouseWheelFunc;
-    void*                     refcon;
-    XPLMWindowDecoration      decorateAsFloatingWindow;
-    XPLMWindowLayer           layer;
-    XPLMHandleMouseClick_f    handleRightClickFunc;
-    union {
-        XPLMWindowContentType     windowContentType; // Old name (SDK 12.4.0d4)
-        XPLMWindowContentType     contentType;       // New name (SDK 12.4.0b1)
-    };
-    void*                     browserLoadFinishedFunc;
-    void*                     browserLoadErrorFunc;
-};
-
-#ifdef __cplusplus
-}
-#endif
-
-#else // XPLM440 is defined
-#include <XPLMPanelGraphics.h>
-#endif // !defined(XPLM440)
+#include "contrib/DynaXPLM/dyna_XPLMDisplay.h"
+#include "contrib/DynaXPLM/dyna_XPLMPanelGraphics.h"
 
 namespace ImgPanelGraphics {
-    // True if runtime supports Panel Graphics
+    // True if runtime supports X-Plane 12.4.4b3+ Panel Graphics
     bool IsAvailable();
     const char* GetFallbackReason();
-    
 
-    // Dynamically loaded Panel Graphics API wrappers
+    // Panel Graphics API wrappers (backed by DynaXPLM + live-texture safety guard)
     void* CreateTexture(const unsigned char* rgba_image, int width, int height);
     void DestroyTexture(void* tex_ref);
-    void DrawCalls(const XPLMMesh_t* inMesh, int inCount, const XPLMDrawCall_t inDrawCalls[]);
-    
+    void DrawCalls(const dyna::XPLMMesh_t* inMesh, int inCount, const dyna::XPLMDrawCall_t inDrawCalls[]);
+
     // XPLM v4.4 (b3+) Transform API
     void TransformPush();
     void TransformPop();

@@ -16,6 +16,10 @@
  *          -Wall -Wextra -Wpedantic -Wshadow -Wsign-conversion -Wfloat-equal -Werror \
  *          contrib/DynaXPLM/tests/test_dyna_xplm.cpp -o /tmp/dyna_test && /tmp/dyna_test
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 

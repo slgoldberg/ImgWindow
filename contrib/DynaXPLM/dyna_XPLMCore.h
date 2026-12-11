@@ -14,6 +14,10 @@
  *   3. Safe to include under ANY compile-time XPLM macro baseline (pure XP11
  *      XPLM300/301, FlyWithLua's XPLM200..400, ABC's XPLM200..430, or XPLM440).
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_CORE_H

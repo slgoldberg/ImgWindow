@@ -40,6 +40,7 @@
 #include <XPLMDisplay.h>
 #include <XPLMGraphics.h>
 #include <XPLMPlugin.h>
+#include "contrib/DynaXPLM/dyna_XPLMDisplay.h"
 
 #include "imgui_internal.h"
 #include <sys/stat.h>
@@ -125,21 +126,13 @@ static bool IsHostAppForeground()
 XPLMKeyFlags
 ImgWindow::GetModifierKeys(bool* outIsLive)
 {
-    using GetModifierKeysFn = XPLMKeyFlags (*)();
-    static bool sResolved = false;
-    static GetModifierKeysFn sGetModifierKeys = nullptr;
-    if (!sResolved) {
-        sGetModifierKeys = reinterpret_cast<GetModifierKeysFn>(XPLMFindSymbol("XPLMGetModifierKeys"));
-        sResolved = true;
-    }
-
-    if (sGetModifierKeys) {
+    if (dyna::Has_XPLMGetModifierKeys()) {
         if (outIsLive) *outIsLive = true;
-        return sGetModifierKeys();
+        return dyna::XPLMGetModifierKeys();
     }
 
     // XPLM 440 xplm_CapsLockFlag bit (32) for consistent return semantics on older SDK headers
-    constexpr XPLMKeyFlags kCapsLockFlag = 32;
+    constexpr XPLMKeyFlags kCapsLockFlag = dyna::xplm_CapsLockFlag;
     XPLMKeyFlags flags = 0;
 
 #if defined(__APPLE__) || defined(__MACH__)
@@ -616,13 +609,8 @@ ImgWindow::ImgWindow(
 
 #if defined(IMGWINDOW_USE_PANEL_GRAPHICS)
     if (ImgPanelGraphics::IsAvailable()) {
-#if defined(XPLM440)
-        XPLMCreateWindow_t windowParams = {};
-        windowParams.structSize = sizeof(XPLMCreateWindow_t);
-#else
-        SpoofedXPLMCreateWindow_t_440 windowParams = {};
-        windowParams.structSize = sizeof(SpoofedXPLMCreateWindow_t_440);
-#endif
+        dyna::XPLMCreateWindow_t_440 windowParams = {};
+        windowParams.structSize = static_cast<int>(sizeof(dyna::XPLMCreateWindow_t_440));
         windowParams.left = left;
         windowParams.top = top;
         windowParams.right = right;
@@ -637,9 +625,9 @@ ImgWindow::ImgWindow(
         windowParams.decorateAsFloatingWindow = decoration;
         windowParams.layer = layer;
         windowParams.handleRightClickFunc = HandleRightClickFuncCB;
-        windowParams.contentType = xplm_WindowContentTypePanelGraphics;
-        
-        mWindowID = XPLMCreateWindowEx(reinterpret_cast<XPLMCreateWindow_t*>(&windowParams));
+        windowParams.contentType = dyna::xplm_WindowContentTypePanelGraphics;
+
+        mWindowID = dyna::XPLMCreateWindowEx(&windowParams);
     } else 
 #endif
     {
@@ -1468,14 +1456,14 @@ ImgWindow::RenderImGui(ImDrawData *draw_data)
         {
             const ImDrawList* cmd_list = draw_data->CmdLists[n];
 
-            XPLMMesh_t mesh;
+            dyna::XPLMMesh_t mesh;
             mesh.vertex_count = cmd_list->VtxBuffer.Size;
             mesh.vertices = (const float*)cmd_list->VtxBuffer.Data;
             mesh.index_count = cmd_list->IdxBuffer.Size;
             static_assert(sizeof(ImDrawIdx) == 2, "X-Plane 12 Panel Graphics API strictly requires 16-bit ImGui indices.");
             mesh.indices = (const uint16_t*)cmd_list->IdxBuffer.Data;
             
-            std::vector<XPLMDrawCall_t> draw_calls;
+            std::vector<dyna::XPLMDrawCall_t> draw_calls;
             draw_calls.reserve(static_cast<size_t>(cmd_list->CmdBuffer.Size));
 
             for (int cmd_i = 0; cmd_i < cmd_list->CmdBuffer.Size; cmd_i++)
@@ -1492,7 +1480,7 @@ ImgWindow::RenderImGui(ImDrawData *draw_data)
                     }
                     pcmd->UserCallback(cmd_list, pcmd);
                 } else {
-                    XPLMDrawCall_t dc;
+                    dyna::XPLMDrawCall_t dc;
 #ifndef IMGUI_V192_REFACTOR
                     dc.tex_ref = (void*)(intptr_t)pcmd->TextureId;
 #else
@@ -3172,16 +3160,6 @@ ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
  */
 namespace ImgPanelGraphics {
 
-    // Function pointers
-    static void* (*s_CreateTexture)(const unsigned char*, int, int) = nullptr;
-    static void (*s_DestroyTexture)(void*) = nullptr;
-    static void (*s_DrawCalls)(const XPLMMesh_t*, int, const XPLMDrawCall_t*) = nullptr;
-    
-    static void (*s_TransformPush)() = nullptr;
-    static void (*s_TransformPop)() = nullptr;
-    static void (*s_TransformTranslate)(float, float) = nullptr;
-    static void (*s_TransformScale)(float, float) = nullptr;
-
     static bool s_initialized = false;
     static bool s_available = false;
     static const char* s_fallbackReason = nullptr;
@@ -3191,28 +3169,19 @@ namespace ImgPanelGraphics {
         if (s_initialized) return;
         s_initialized = true;
 
-        s_CreateTexture = (void* (*)(const unsigned char*, int, int)) XPLMFindSymbol("XPLMCreateTexture");
-        s_DestroyTexture = (void (*)(void*)) XPLMFindSymbol("XPLMDestroyTexture");
-        s_DrawCalls = (void (*)(const XPLMMesh_t*, int, const XPLMDrawCall_t*)) XPLMFindSymbol("XPLMDrawCalls");
-        
-        s_TransformPush = (void (*)()) XPLMFindSymbol("XPLMTransformPush");
-        s_TransformPop = (void (*)()) XPLMFindSymbol("XPLMTransformPop");
-        s_TransformTranslate = (void (*)(float, float)) XPLMFindSymbol("XPLMTransformTranslate");
-        s_TransformScale = (void (*)(float, float)) XPLMFindSymbol("XPLMTransformScale");
+        const bool hasAllSymbols =
+            dyna::Has_XPLMCreateTexture() &&
+            dyna::Has_XPLMDestroyTexture() &&
+            dyna::Has_XPLMDrawCalls() &&
+            dyna::Has_XPLMTransformPush() &&
+            dyna::Has_XPLMTransformPop() &&
+            dyna::Has_XPLMTransformTranslate() &&
+            dyna::Has_XPLMTransformScale();
 
-        if (s_CreateTexture && s_DestroyTexture && s_DrawCalls && s_TransformPush && s_TransformPop && s_TransformTranslate && s_TransformScale) {
+        if (hasAllSymbols) {
             // Verify that we're running within the latest v4.4 (b3+) SDK, or else fall back to legacy OpenGL.
-            // (Breaking Panel Graphics API changes happened after v12.4.4b2,
-            // which has a numeric internal version of 124412. So the final
-            // version of the SDK will be with internal X-Plane version
-            // is > 124412.)
-            XPLMDataRef versionRef = XPLMFindDataRef("sim/version/xplane_internal_version");
-            int xpVersion = versionRef ? XPLMGetDatai(versionRef) : 0;
-            bool hasSafePanelGraphicsVersion = (xpVersion > 124412);
-
-            // Only enable Panel Graphics if we have a safe version, else fall back to legacy OpenGL.
-            if (hasSafePanelGraphicsVersion) {
-                // Fully safe to use Panel Graphics!
+            // (Breaking Panel Graphics API changes happened after v12.4.4b2, internal version 124412.)
+            if (dyna::HasSafePanelGraphics()) {
                 s_available = true;
                 s_fallbackReason = nullptr;
             } else {
@@ -3236,8 +3205,8 @@ namespace ImgPanelGraphics {
     }
 
     void* CreateTexture(const unsigned char* rgba_image, int width, int height) {
-        if (!s_CreateTexture) return nullptr;
-        void* tex_ref = s_CreateTexture(rgba_image, width, height);
+        if (!dyna::Has_XPLMCreateTexture()) return nullptr;
+        void* tex_ref = dyna::XPLMCreateTexture(rgba_image, width, height);
         if (tex_ref != nullptr) {
             s_liveTextures.insert(tex_ref);
         }
@@ -3245,34 +3214,34 @@ namespace ImgPanelGraphics {
     }
 
     void DestroyTexture(void* tex_ref) {
-        if (!s_DestroyTexture || tex_ref == nullptr) return;
+        if (!dyna::Has_XPLMDestroyTexture() || tex_ref == nullptr) return;
         auto it = s_liveTextures.find(tex_ref);
         if (it == s_liveTextures.end()) {
             // Already destroyed or not owned by ImgPanelGraphics -- skip to prevent XPLM validation crash.
             return;
         }
         s_liveTextures.erase(it);
-        s_DestroyTexture(tex_ref);
+        dyna::XPLMDestroyTexture(tex_ref);
     }
 
-    void DrawCalls(const XPLMMesh_t* inMesh, int inCount, const XPLMDrawCall_t inDrawCalls[]) {
-        if (s_DrawCalls) s_DrawCalls(inMesh, inCount, inDrawCalls);
+    void DrawCalls(const dyna::XPLMMesh_t* inMesh, int inCount, const dyna::XPLMDrawCall_t inDrawCalls[]) {
+        dyna::XPLMDrawCalls(inMesh, inCount, inDrawCalls);
     }
-    
+
     void TransformPush() {
-        if (s_TransformPush) s_TransformPush();
+        dyna::XPLMTransformPush();
     }
-    
+
     void TransformPop() {
-        if (s_TransformPop) s_TransformPop();
+        dyna::XPLMTransformPop();
     }
-    
+
     void TransformTranslate(float x, float y) {
-        if (s_TransformTranslate) s_TransformTranslate(x, y);
+        dyna::XPLMTransformTranslate(x, y);
     }
-    
+
     void TransformScale(float x, float y) {
-        if (s_TransformScale) s_TransformScale(x, y);
+        dyna::XPLMTransformScale(x, y);
     }
 }
 

@@ -8,6 +8,10 @@
  * Does NOT require #include "XPLMPanelGraphics.h" or -DXPLM440=1.
  * Check DynaXPLM::HasSafePanelGraphics() before calling on XP 12.4.4b1/b2.
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_PANEL_GRAPHICS_H

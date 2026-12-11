@@ -3,6 +3,10 @@
  *
  * Covers all 13 X-Plane 12 FMS Flight Plan APIs + XPLMNavFlightPlan enum.
  *
+ * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
+ * Conceived, architected, and maintained by Steven L. Goldberg
+ * (developed with AI pair-programming assistance from Google Gemini / Antigravity).
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #ifndef DYNA_XPLM_NAVIGATION_H
