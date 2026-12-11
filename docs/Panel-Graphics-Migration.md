@@ -53,18 +53,14 @@ You control how `ImgWindow` interacts with Panel Graphics entirely through compi
 
 | Build Flags | Rendering Pipeline | Simulator Compatibility |
 | :--- | :--- | :--- |
-| <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr><br>~~XPLM440~~&nbsp;_must&nbsp;**NOT**&nbsp;be&nbsp;defined_ | **Dynamic Bridge (Recommended).** Uses Panel Graphics if XPLM 4.4 is detected at runtime. Falls back to legacy OpenGL otherwise. | **Maximum.** X-Plane 11.10+ through X-Plane 12.4.4+ |
-| <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr><br><nobr><code>&#8209;DXPLM440=1</code></nobr>&nbsp;defined | **Strict Panel Graphics.** Forces modern rendering and strips the OpenGL fallback logic. *(See Caveat below regarding X-Plane 11)* | **Modern Only.** X-Plane 12.4.4 and newer. |
-| *(None)* | **Strict OpenGL.** Ignores Panel Graphics entirely and forces legacy OpenGL rendering. | **Standard.** X-Plane 11.10+ through current. |
+| <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr> | **Universal Dynamic Bridge (Recommended).** Powered by bundled `contrib/DynaXPLM/`. Uses native Vulkan/Metal Panel Graphics on X-Plane 12.4.4+ and falls back cleanly to legacy OpenGL on older simulators. Works with any SDK (`3.0.1` - `4.4.0+`), with or without `XPLM440` defined. | **Maximum.** X-Plane 11.10+ through X-Plane 12.4.4+ |
+| *(None / Default)* | **Legacy OpenGL Only.** Ignores Panel Graphics entirely and always renders via legacy OpenGL callbacks (useful if your plugin passes raw OpenGL `GLuint` handles directly into `ImGui::Image()`). | **Standard.** X-Plane 11.10+ through current. |
 
-**To enable the recommended Dynamic Bridge in CMake:**
+**To enable the recommended Universal Dynamic Bridge in CMake:**
 ```cmake
 add_definitions(-DIMGWINDOW_USE_PANEL_GRAPHICS)
-# IMPORTANT: Ensure you do NOT define XPLM440 anywhere in your CMakeLists!
-# Laminar's headers check `#if defined(XPLM440)`. Defining it at all (even as XPLM440=0)
-# will break the dynamic bridge and force Strict Panel Graphics mode.
 ```
-*(Note: Be sure to run a `make clean` or clear your CMake cache after altering these definitions to ensure precompiled headers are rebuilt correctly.)*
+*(Note: Be sure to run a `make clean` or clear your CMake cache after altering these definitions to ensure precompiled headers are rebuilt correctly. `ImgWindow` itself does not require `-DXPLM440=1` -- and stays safe even if you define it -- see Caveat E below regarding your own non-ImgWindow plugin code.)*
 
 ---
 
@@ -252,20 +248,16 @@ The Panel Graphics Vulkan/Metal backend has no knowledge of legacy OpenGL textur
 
 ---
 
-#### Caveat E: The Boilerplate CMake Trap (`XPLM440`)
-It is common practice for developers to blindly append the latest SDK version to their compiler flags, e.g.:<br>
+#### Caveat E: Defining `XPLM440` in Your Own Plugin Code
+It is common practice for developers to append the latest SDK version to their compiler flags, e.g.:<br>
 <nobr><code>&#8209;DXPLM200=1 &#8209;DXPLM210=1 ... &#8209;DXPLM430=1 &#8209;DXPLM440=1</code></nobr><br>
 
-**&rarr; Don't do this!**  I.e., do not set `XPLM440` if you want the Dynamic Bridge to use Panel Graphics when it's available, and falling back to OpenGL when it's not (i.e., on older versions of X-Plane back to v11.10).
-
-However, if you are defining `XPLM440` as a build requirement because you are using _other_ XPLM v4.4 SDK features -- _aside from_ or in addition to Panel Graphics -- then so be it! (But please understand that this disables the "bridge" back to OpenGL and won't run on any older version of X-Plane that doesn't support the XPLM v4.4 SDK!)
-
-*   **The Trap:** If you define `XPLM440` (or even `XPLM440=0`!), then `ImgWindow` is forced to compile its `XPLMCreateWindow_t` struct to the size defined in the XPLM v4.4 SDK! If this plugin is loaded into X-Plane 11 or even earlier versions of X-Plane 12 that don't support Panel Graphics, the `ImgWindow` dynamic bridge will correctly fall back to legacy OpenGL, but it will attempt to pass the massive v4.4 SDK's window-creation struct to an older SDK that has no idea how to read it. (While X-Plane's forward-compatibility may allow this "Frankenstein" window to spawn, it is unsupported behavior.)
-
-*   **The Fix:** If the only reason you want the v4.4 SDK is to use Panel Graphics, and you want full backwards compatibility with older versions of X-Plane, then define <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr> but stop at <nobr><code>&#8209;DXPLM430=1</code></nobr>. (In other words, do *not* define `XPLM440`. You don't need it with `ImgWindow`'s panel graphics bridge support!)
+*   **`ImgWindow` itself is immune:** Powered by vendored [`contrib/DynaXPLM/`](../contrib/DynaXPLM/README.md), `ImgWindow` dynamically links all Panel Graphics symbols via `XPLMFindSymbol()` and explicitly passes `dyna::XPLMCreateWindow_t_440` for Panel Graphics windows and `dyna::XPLMCreateWindow_t_301` for OpenGL fallback windows -- introducing zero `XPLM400+` / `XPLM440` hard imports regardless of whether `XPLM440` is defined in your build.
+*   **Watch out for your *own* non-ImgWindow code:** Even though `ImgWindow` won't break if you define `XPLM440` (or even `XPLM440=0`!), Laminar's SDK headers check `#if defined(XPLM440)`. If *other* code in your plugin creates non-ImgWindow XPLM windows via `XPLMCreateWindowEx()` or directly calls any `XPLM440` API, defining `XPLM440` will inflate `XPLMCreateWindow_t` (breaking window creation on XP 11 - XP 12.4.3) or create load-time `XPLM440` symbol imports that prevent your `.xpl` from loading on older simulators.
+*   **The Cleanest Setup:** If you want a single `.xpl` binary that runs on X-Plane 11 through X-Plane 12.4.4+, keep your global compile flags at your minimum baseline (e.g., `-DXPLM301=1` or `-DXPLM430=1` without `-DXPLM440`), define <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr>, and call any other XPLM `4.0` - `4.4` APIs from your own code through the bundled [`contrib/DynaXPLM/`](../contrib/DynaXPLM/README.md) (`dyna::XPLM...()`).
 
 > [!NOTE]
-> **Only define `XPLM440` in your build configuration** if you explicitly intend to abandon X-Plane 11 through early X-Plane 12 compatibility, dropping support for users who don't or can't update to X-Plane v12.4.4+ or later. But understand that you don't _need_ to abandon support if the _only_ v4.4 feature you need is Panel Graphics, since `ImgWindow` provides that for "free" when you define <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr>! (This provides the entire Panel Graphics API through the `ImgPanelGraphics::` namespaced proxy that lets you use the API if it's available, else it gracefully degrades to OpenGL rendering instead!)
+> Only define `XPLM440=1` globally if you intentionally want to drop support for X-Plane 11 through X-Plane 12.4.3 for your own direct XPLM calls -- you never need `XPLM440=1` just to get Panel Graphics in `ImgWindow`.
 
 ---
 

@@ -14,7 +14,7 @@
 ```mermaid
 flowchart TD
     Stop1["📦 Step 1: Drop In ImgWindow v2\n(Replace ImgWindow.h and ImgWindow.cpp)"]
-    Stop2["⚙️ Step 2: Configure Compiler Flags\n(Add &#8209;DIMGWINDOW_USE_PANEL_GRAPHICS; avoid XPLM440)"]
+    Stop2["⚙️ Step 2: Configure Compiler Flags\n(Add &#8209;DIMGWINDOW_USE_PANEL_GRAPHICS)"]
     Stop3["🧹 Step 3: Enforce Lifecycle Symmetry\n(Call ImgWindow::Shutdown to flush deferred queues)"]
     Stop4["🔍 Step 4: Verify in Log.txt\n(Confirm Dynamic Bridge routing at runtime)"]
     Fork{"Does your plugin draw\ncustom .png/.jpg images?"}
@@ -58,13 +58,12 @@ If your plugin was an early adopter of `v1.3.0` during the initial X-Plane 12.4.
 
 You control how `ImgWindow` interacts with Panel Graphics entirely through preprocessor definitions. 
 
-`ImgWindow v2` offers three build configurations:
+`ImgWindow v2` offers two build configurations:
 
 | Build Flag Configuration | Rendering Pipeline | Simulator Compatibility |
 | :--- | :--- | :--- |
-| <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr><br>~~XPLM440~~&nbsp;_must&nbsp;**NOT**&nbsp;be&nbsp;defined_ | **Universal Dynamic Bridge (Recommended)**<br>Uses modern Panel Graphics if X-Plane 12.4.4+ is detected at runtime; gracefully falls back to legacy OpenGL on older simulators. | **Maximum Compatibility**<br>X-Plane 11.10+ through current X-Plane 12. |
-| <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr><br><nobr><code>&#8209;DXPLM440=1</code></nobr>&nbsp;defined | **Strict Modern Mode**<br>Forces native Vulkan/Metal Panel Graphics and strips out legacy OpenGL fallbacks. | **Modern Only**<br>X-Plane 12.4.4 and newer only. |
-| *(None / Default)* | **Strict Legacy OpenGL**<br>Renders purely via OpenGL 2D callbacks, ignoring Panel Graphics. | **Legacy**<br>X-Plane 11.10+ through current X-Plane 12. |
+| <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr> | **Universal Dynamic Bridge (Recommended)**<br>Powered by bundled `contrib/DynaXPLM/`. Uses modern Vulkan/Metal Panel Graphics if X-Plane 12.4.4+ is detected at runtime; gracefully falls back to legacy OpenGL on older simulators. Works against any SDK (`3.0.1` - `4.4.0+`). | **Maximum Compatibility**<br>X-Plane 11.10+ through current X-Plane 12. |
+| *(None / Default)* | **Legacy OpenGL Only**<br>Renders purely via OpenGL 2D callbacks, ignoring Panel Graphics (useful if your plugin passes raw OpenGL `GLuint` handles directly into `ImGui::Image()`). | **Legacy**<br>X-Plane 11.10+ through current X-Plane 12. |
 
 ### The Recommended Setup: The Universal Dynamic Bridge
 
@@ -75,16 +74,9 @@ To enable the Dynamic Bridge in your `CMakeLists.txt`:
 add_definitions(-DIMGWINDOW_USE_PANEL_GRAPHICS)
 ```
 
-> [!WARNING]
-> 🔥 **The Boilerplate CMake Trap (`XPLM440`):**
-> It is common practice in older plugin templates to append every SDK version sequentially:
-> ```cmake
-> # ❌ DO NOT DO THIS IF YOU WANT BACKWARD COMPATIBILITY:
-> add_definitions(-DXPLM200=1 -DXPLM210=1 ... -DXPLM430=1 -DXPLM440=1)
-> ```
-> Laminar's SDK headers check `#if defined(XPLM440)`. Defining `XPLM440` at all (even as `XPLM440=0`!) inflates X-Plane's internal window creation structure (`XPLMCreateWindow_t`) to the v4.4 SDK dimensions. If this binary runs on X-Plane 11, passing this enlarged struct to older SDK versions can cause window creation failures or undefined behavior.
-> 
-> **The Fix:** If you want universal backward compatibility, stop your version definitions at <nobr><code>&#8209;DXPLM430=1</code></nobr> and let <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr> handle the runtime bridge!
+> [!NOTE]
+> **What about `-DXPLM440=1`?**
+> `ImgWindow` itself does **not** require `XPLM440` -- and thanks to bundled [`contrib/DynaXPLM/`](../../contrib/DynaXPLM/README.md), `ImgWindow` stays 100% backward-compatible even if `XPLM440` is defined elsewhere in your build. However, if you want a single binary that runs on X-Plane 11 through X-Plane 12.4.4+, keep `XPLM440` undefined so *your own* non-ImgWindow calls to `XPLMCreateWindowEx()` or other `XPLM440` APIs don't inflate `XPLMCreateWindow_t` or add hard load-time `XPLM440` imports (use `dyna::XPLM...()` from `contrib/DynaXPLM/` for those instead!).
 
 ---
 

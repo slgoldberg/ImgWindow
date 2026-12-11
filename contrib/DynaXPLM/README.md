@@ -21,6 +21,40 @@ Every function in `dyna::` (short alias for `DynaXPLM::`) **always** resolves dy
 
 ---
 
+## When to Use `dyna::` vs. Direct `XPLM*` Calls
+
+- **You still build against an official X-Plane SDK** (any version from `3.0.1` onward, e.g. `3.0.3`, `4.0.0`, or `4.4.0`) for `XPLMDefs.h`, your platform import library (`XPLM.lib` / `XPLM.framework`), and baseline XPLM symbols. You just never need to upgrade an older `SDK 3.0.x` tree or add `-DXPLM4xx=1` flags to call newer APIs.
+- **Keep calling baseline XPLM (`1.0` - `3.0.1`) directly** (`XPLMFindDataRef`, `XPLMGetDataf`, `XPLMRegisterCommandHandler`, `XPLMGetScreenSize`, etc.). Those symbols exist in every X-Plane 11.20+ and X-Plane 12 build, so calling them directly is clean and zero-overhead.
+- **Use `dyna::` for APIs introduced in `XPLM 400` - `440`** (plus the 4 versioned-struct calls like `dyna::XPLMCreateWindowEx` that grew in later SDK tiers). That keeps a single `.xpl` binary loadable on X-Plane 11 while lighting up X-Plane 12.0 - 12.4.4+ features automatically at runtime.
+
+### X-Plane SDK Tier Timeline (Why `301` -> `400`?)
+
+Laminar never released an `XPLM310` -- `302` and `303` only added two constants (zero new C functions) before jumping straight to `400` for X-Plane 12:
+
+| SDK Tier | X-Plane Release | What Laminar Added | `DynaXPLM` Coverage |
+| :--- | :--- | :--- | :--- |
+| **`XPLM300`** | XP 11.10 | Modern windows, `XPLMMap`, `XPLMInstance` | Baseline (call directly) |
+| **`XPLM301`** | XP 11.20 | VR window API (`XPLMWindowIsInVR`, `XPLMGetWindowGeometryVR`, `XPLMWindowDecoration`) | Included (`dyna::Has301()` + VR wrappers + `XPLMCreateWindow_t_301`) |
+| **`XPLM302`** | XP 11.50 | **0 new functions** -- `xplm_Phase_Modern3D = 31` (Vulkan/Metal 3D phase) | Included (`dyna::Has302()`, `dyna::xplm_Phase_Modern3D`) |
+| **`XPLM303`** | XP 11.50 | **0 new functions** -- `XPLM_MSG_RELEASE_PLANES = 111` | Included (`dyna::Has303()`, `XPLM_MSG_RELEASE_PLANES`) |
+| **`XPLM400`** | XP 12.00 | DataRef inspection, live Weather, Sound (FMOD), Avionics customization | **100% dynamic** (`dyna::Has400()`) |
+| **`XPLM410`** | XP 12.04+ | Multi-device FMS flight plans, Avionics creation & extended customization | **100% dynamic** (`dyna::Has410()`) |
+| **`XPLM420`** | XP 12.1.4+ | Extended Weather (`WeatherInfo_t_420` + setters), `XPLMInstanceSetPositionDouble`, `XPLMOpenBrowser` | **100% dynamic** (`dyna::Has420()`) |
+| **`XPLM430`** | XP 12.2+ | `XPLMInitFlight`, `XPLMUpdateFlight` | **100% dynamic** (`dyna::Has430()`) |
+| **`XPLM440`** | XP 12.4.4+ | Panel Graphics (83 APIs), `XPLMCreateWindow_t_440`, `XPLMReloadThisPlugin`, `XPLMGetModifierKeys`, `XPLMGetProLicenseStatus`, `snow_coverage_pct` | **100% dynamic** (`dyna::Has440()`, `dyna::HasSafePanelGraphics()`) |
+
+---
+
+## Integration (Zero Build Changes)
+
+`DynaXPLM` is 100% header-only (12 `.h` files, ~135 KB total). Pick whichever style fits your repo:
+
+1. **Vendor (Recommended for most plugins):** Copy `DynaXPLM.h`, the 11 `dyna_XPLM*.h` headers, and `LICENSE` into your plugin's `third-party/DynaXPLM/` (or `contrib/DynaXPLM/`) directory and `#include "DynaXPLM/DynaXPLM.h"`. Zero submodules, zero `.cpp` files to add.
+2. **CMake `INTERFACE` target / `FetchContent` / submodule:** Point CMake at the `DynaXPLM` directory (`add_subdirectory(DynaXPLM)`) and link `target_link_libraries(your_plugin PRIVATE DynaXPLM::DynaXPLM)`.
+3. **Already using `ImgWindow v2.7+`?** `DynaXPLM` is already vendored at `ImgWindow/contrib/DynaXPLM/` -- just `#include "contrib/DynaXPLM/DynaXPLM.h"`.
+
+---
+
 ## Quick Start
 
 ```cpp

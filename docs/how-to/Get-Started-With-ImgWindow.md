@@ -17,7 +17,7 @@ flowchart TD
     Stop2["📦 Step 2: Project Structure & In-Situ Dev\n(Keep ImgWindow whole in src/ImgWindow/)"]
     Stop3["🎨 Step 3: Subclass ImgWindow & Commands\n(Minimal window & XPLMAppendMenuItemWithCommand)"]
     Stop4["🛠️ Step 4: Spiraling into the Meat\n(Custom chrome, pop-outs, onShow & SafeDelete)"]
-    Stop5["⚙️ Step 5: Choose Your Build Mode\n(Universal Dynamic Bridge vs Strict Modern)"]
+    Stop5["⚙️ Step 5: Choose Your Build Mode\n(Universal Dynamic Bridge vs Legacy OpenGL)"]
     Stop6["🛩️ Step 6: Ready for Takeoff!\n(Run in X-Plane & explore ImGee!)"]
 
     Stop1 --> Stop2 --> Stop3 --> Stop4 --> Stop5 --> Stop6
@@ -493,18 +493,18 @@ Here is the secret of `ImgWindow v2`: **You never write graphics pipeline code.*
 
 Whether X-Plane is rendering via Vulkan on Windows, Metal on macOS, or legacy OpenGL on X-Plane 11, `ImgWindow` translates ImGui's draw list into the appropriate driver commands invisibly.
 
-The only decision you need to make is your target simulator compatibility in `CMakeLists.txt`:
+The only decision you need to make is whether to opt into modern Panel Graphics in `CMakeLists.txt`:
 
 ```mermaid
 flowchart TD
-    Decision{"What X-Plane versions\ndo you want to support?"}
+    Decision{"Do you draw raw OpenGL\nGLuint textures directly in ImGui?"}
 
-    Decision -->|"X-Plane 12.4.4+ AND\nX-Plane 11 / older XP12"| PathA["Option A (Recommended):\nUniversal Dynamic Bridge\n&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS"]
-    Decision -->|"X-Plane 12.4.4+ ONLY\n(Drop older simulators)"| PathB["Option B:\nStrict Modern Mode\n&#8209;DXPLM440=1"]
+    Decision -->|"No (Standard ImGui UI or\nImgWindow::CreateTexture)"| PathA["Option A (Recommended):\nUniversal Dynamic Bridge\n&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS"]
+    Decision -->|"Yes (Legacy raw GLuint\nin ImGui::Image)"| PathB["Option B:\nLegacy OpenGL Only\n(no flag needed)"]
 ```
 
 ### Option A: The Universal Dynamic Bridge (Recommended)
-This is the default configuration used by major commercial plugins. Your single compiled `.xpl` binary will automatically use **Panel Graphics** on X-Plane 12.4.4+ while safely falling back to **legacy OpenGL** on X-Plane 11 and older X-Plane 12 builds:
+This is the recommended configuration for both new and existing plugins. Powered by bundled [`contrib/DynaXPLM/`](../../contrib/DynaXPLM/README.md), your single compiled `.xpl` binary automatically uses native Vulkan/Metal **Panel Graphics** on X-Plane 12.4.4+ while safely falling back to **legacy OpenGL** on X-Plane 11 and older X-Plane 12 builds -- regardless of which X-Plane SDK (`3.0.1` through `4.4.0+`) you compile against:
 
 In your `CMakeLists.txt`:
 
@@ -513,18 +513,11 @@ In your `CMakeLists.txt`:
 add_definitions(-DIMGWINDOW_USE_PANEL_GRAPHICS)
 ```
 
-> [!WARNING]
-> **The `XPLM440` CMake Trap:**
-> Do **NOT** define <nobr><code>&#8209;DXPLM440=1</code></nobr> or <nobr><code>&#8209;DXPLM440=0</code></nobr> in your build configuration if you want backward compatibility! Setting `XPLM440` forces strict compile-time mode and strips out the legacy OpenGL fallback. To maintain compatibility with older X-Plane versions, target <nobr><code>&#8209;DXPLM430=1</code></nobr> (or lower) and let <nobr><code>&#8209;DIMGWINDOW_USE_PANEL_GRAPHICS</code></nobr> handle the runtime bridge.
+> [!NOTE]
+> **About `-DXPLM440=1`:** `ImgWindow` itself never needs `-DXPLM440=1` (and stays backward-compatible even if it is defined). Still, if you want your single `.xpl` binary to run on X-Plane 11 and pre-12.4.4 X-Plane 12, leave `XPLM440` undefined so *your own* non-ImgWindow code doesn't accidentally link `XPLM440` symbols or inflate `XPLMCreateWindow_t` -- and use `dyna::XPLM...()` from `contrib/DynaXPLM/` for any modern XPLM `4.0` - `4.4` APIs you want to call directly.
 
-### Option B: Strict Modern Panel Graphics (XP 12.4.4+ Only)
-If your plugin is strictly for X-Plane 12.4.4 and later, and you have no intention of running on older simulators:
-
-```cmake
-add_definitions(-DXPLM440=1)
-```
-
-In this mode, all legacy OpenGL code paths are completely compiled out, producing a lean binary that talks directly to X-Plane's native Vulkan/Metal panel compositor.
+### Option B: Legacy OpenGL Only
+If your plugin passes raw OpenGL `GLuint` texture IDs directly into `ImGui::Image()` (and you aren't ready to migrate those to `ImgWindow::CreateTexture()`), simply leave `IMGWINDOW_USE_PANEL_GRAPHICS` undefined. `ImgWindow` will always render via OpenGL 2D callbacks across both X-Plane 11 and X-Plane 12.
 
 ---
 
