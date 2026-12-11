@@ -1,7 +1,7 @@
 # `DynaXPLM` -- Header-Only Runtime Linker for the X-Plane SDK
 
 > [!NOTE]
-> **Vendored Snapshot:** This folder is a clean, header-only vendored copy of [**`slgoldberg/DynaXPLM`**](https://github.com/slgoldberg/DynaXPLM) (`v0.1.0`, commit `15d94fd`, verified against official `X-Plane/xpsdk` `xpsdk_4.4.0-r2`). For upstream issues, PRs, standalone releases, ABI tests, and the Panel Graphics generator (`tools/gen_panel_graphics.py`), see the standalone [`DynaXPLM` repository](https://github.com/slgoldberg/DynaXPLM).
+> **Vendored Snapshot:** This folder is a clean, header-only vendored copy of [**`slgoldberg/DynaXPLM`**](https://github.com/slgoldberg/DynaXPLM) (`v0.1.0`, commit `91db758`, verified against official `X-Plane/xpsdk` `xpsdk_4.4.0-r2`). For upstream issues, PRs, standalone releases, ABI tests, and the Panel Graphics generator (`tools/gen_panel_graphics.py`), see the standalone [`DynaXPLM` repository](https://github.com/slgoldberg/DynaXPLM).
 
 [![CI](https://github.com/slgoldberg/DynaXPLM/actions/workflows/ci.yml/badge.svg)](https://github.com/slgoldberg/DynaXPLM/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
@@ -97,6 +97,8 @@ if (dyna::Has_XPLMReloadThisPlugin()) {
 }
 ```
 
+*Want to see every module side by side? Jump to the **[Appendix: Complete Multi-Module Example](#appendix-complete-multi-module-example)** at the bottom of this file.*
+
 ---
 
 ## Modular Header Map (`161` Dynamic XPLM APIs -- Mirroring Laminar's Header Names!)
@@ -135,10 +137,111 @@ Every wrapped function `XPLMFoo` exposes three inline entry points inside `names
 
 ---
 
-## Verification & CI (`tests/test_dyna_xplm.cpp`)
+## Verification & CI
 
-The repository pins official [`X-Plane/xpsdk`](https://github.com/X-Plane/xpsdk) at `tests/xpsdk` (`xpsdk_4.4.0-r2`) purely for ABI provenance, regeneration (`tools/gen_panel_graphics.py`), and GitHub Actions CI across **Linux (GCC & Clang)**, **macOS (Clang)**, and **Windows (MSVC & MinGW-w64)**:
-- **22 compile-time `static_assert(sizeof/offsetof)` ABI parity proofs** across 5 SDK/macro matrices (`XPLM301` C++11, `-DXPLM200..400`, `-DXPLM200..430` + `using namespace std;` + Windows `min`/`max`, and full `-DXPLM200..440` + pre-included official headers).
-- **`nm -u` zero-`dlopen` link proof** verifying only XP 10 baseline symbols (`XPLMFindSymbol`, `XPLMGetVersions`, `XPLMFindDataRef`, `XPLMGetDatai`) appear as external imports.
-- **Mock-runtime executable unit tests** simulating hosts across `301` (XP 11), `400` (XP 12.0), `420` (XP 12.1.4), `440b2` (`internal=124412`, `HasSafePanelGraphics() == false`), and `440-r2` (`internal=124415`, `HasSafePanelGraphics() == true`).
-- **CMake `INTERFACE` target smoke test** verifying `add_subdirectory()` + `DynaXPLM::DynaXPLM`.
+The upstream repository ([`slgoldberg/DynaXPLM`](https://github.com/slgoldberg/DynaXPLM)) pins official [`X-Plane/xpsdk`](https://github.com/X-Plane/xpsdk) at `tests/xpsdk` (`xpsdk_4.4.0-r2`) purely for ABI provenance, regeneration (`tools/gen_panel_graphics.py`), and multi-OS CI (**Linux GCC/Clang, macOS Clang, Windows MSVC `/W4 /WX`, Windows MinGW-w64**) running [`tests/test_dyna_xplm.cpp`](https://github.com/slgoldberg/DynaXPLM/blob/master/tests/test_dyna_xplm.cpp):
+- **22 `static_assert(sizeof/offsetof)` ABI parity proofs** across 5 SDK/macro matrices (`XPLM301` through `-DXPLM200..440` + `using namespace std;` + Windows `min`/`max`).
+- **`nm -u` zero-`dlopen` link proof** verifying only 4 XP 10 baseline symbols (`XPLMFindSymbol`, `XPLMGetVersions`, `XPLMFindDataRef`, `XPLMGetDatai`) appear as external imports.
+- **Mock-runtime executable tests** across simulated `301`, `400`, `420`, `440b2`, and `440-r2` hosts + a CMake `DynaXPLM::DynaXPLM` consumer build test.
+
+---
+
+## Appendix: Complete Multi-Module Example
+
+Adapted from [`tests/test_dyna_xplm.cpp`](https://github.com/slgoldberg/DynaXPLM/blob/master/tests/test_dyna_xplm.cpp), this single function shows how every `XPLM 301` - `440` module fits together cleanly in one binary that still loads on X-Plane 11.20+:
+
+```cpp
+#include "DynaXPLM.h"
+
+void DemoAllDynaXPLMModules(XPLMDataRef someRef, XPLMWindowID myWindow) {
+    // 1. DataRef Inspection (XPLM 400)
+    if (dyna::Has400() && dyna::Has_XPLMCountDataRefs()) {
+        int totalDataRefs = dyna::XPLMCountDataRefs();
+        (void)totalDataRefs;
+        dyna::XPLMDataRefInfo_t drInfo;
+        if (dyna::GetDataRefInfoSafe(someRef, &drInfo)) {
+            // drInfo.name, drInfo.type, drInfo.writable, drInfo.owner
+        }
+    }
+
+    // 2. Live Weather & Version-Adaptive Struct Sizing (XPLM 400 / 420 / 440)
+    dyna::XPLMFixedString150_t metar{};
+    if (dyna::Has_XPLMGetMETARForAirport()) {
+        dyna::XPLMGetMETARForAirport("KSEA", &metar);
+    }
+    dyna::XPLMWeatherInfo_t_440 wx{};
+    dyna::InitWeatherInfo(&wx); // Stamps 400 (424B), 420 (548B), or 440 (552B) automatically
+    if (dyna::Has_XPLMGetWeatherAtLocation() &&
+        dyna::XPLMGetWeatherAtLocation(47.45, -122.30, 130.0, &wx)) {
+        float tempAlt = wx.temperature_alt;
+        float tropo   = dyna::Has420() ? wx.troposphere_alt   : 0.0f;
+        float snow    = dyna::Has440() ? wx.snow_coverage_pct : 0.0f;
+        (void)tempAlt; (void)tropo; (void)snow;
+    }
+    if (dyna::Has420() && dyna::Has_XPLMBeginWeatherUpdate()) {
+        dyna::XPLMBeginWeatherUpdate();
+        dyna::XPLMSetWeatherAtLocation(47.45, -122.30, 130.0, &wx);
+        dyna::XPLMEndWeatherUpdate(1, 0);
+    }
+
+    // 3. Multi-Device FMS Flight Plans (XPLM 410)
+    if (dyna::Has410() && dyna::Has_XPLMCountFMSFlightPlanEntries()) {
+        int entries = dyna::XPLMCountFMSFlightPlanEntries(dyna::xplm_Fpl_Pilot_Primary);
+        (void)entries;
+    }
+
+    // 4. VR Windows (XPLM 301) & Hardware Modifier Keys (XPLM 440)
+    if (dyna::Has301() && dyna::Has_XPLMWindowIsInVR()) {
+        bool inVR = (dyna::XPLMWindowIsInVR(myWindow) != 0);
+        (void)inVR;
+    }
+    if (dyna::Has440() && dyna::Has_XPLMGetModifierKeys()) {
+        XPLMKeyFlags mods = dyna::XPLMGetModifierKeys();
+        (void)mods;
+    }
+
+    // 5. Plugin Self-Reload & Pro License Status (XPLM 440)
+    if (dyna::Has440() && dyna::Has_XPLMGetProLicenseStatus()) {
+        int status = dyna::XPLMGetProLicenseStatus();
+        (void)status;
+    }
+    if (dyna::Has440() && dyna::Has_XPLMReloadThisPlugin()) {
+        // Call on demand (e.g. from a menu item or command handler):
+        // dyna::XPLMReloadThisPlugin(0);
+    }
+
+    // 6. PCM Bus & 3D Spatial Audio (XPLM 400)
+    if (dyna::Has400() && dyna::Has_XPLMPlayPCMOnBus()) {
+        dyna::FMOD_CHANNEL* ch = dyna::XPLMPlayPCMOnBus(
+            /*audioBuffer*/ nullptr, /*bufferSize*/ 0,
+            dyna::FMOD_SOUND_FORMAT_PCM16, 44100, 1, 0,
+            dyna::xplm_AudioUI, nullptr, nullptr);
+        if (ch != nullptr) {
+            (void)dyna::XPLMStopAudio(ch);
+        }
+    }
+
+    // 7. Double-Precision Object Instancing (XPLM 420)
+    if (dyna::Has420() && dyna::Has_XPLMInstanceSetPositionDouble()) {
+        dyna::XPLMDrawInfoDouble_t pos{};
+        pos.structSize = static_cast<int>(sizeof(pos));
+        dyna::XPLMInstanceSetPositionDouble(/*instance*/ nullptr, &pos, nullptr);
+    }
+
+    // 8. JSON Flight Initialization (XPLM 430)
+    if (dyna::Has430() && dyna::Has_XPLMInitFlight()) {
+        dyna::XPLMInitResult res = dyna::XPLMInitFlight("{}");
+        (void)res;
+    }
+
+    // 9. Native Vulkan/Metal Panel Graphics (XPLM 440, safely gated to XP 12.4.4b3+)
+    if (dyna::HasSafePanelGraphics() && dyna::Has_XPLMCreateTexture()) {
+        void* tex = dyna::XPLMCreateTexture(/*rgba*/ nullptr, 0, 0);
+        if (tex != nullptr) {
+            dyna::XPLMDestroyTexture(tex);
+        }
+        float minAlt = 0.0f, maxAlt = 0.0f;
+        (void)dyna::XPLMMapDisplayGetTerrainAltitudes(/*map*/ nullptr, &minAlt, &maxAlt);
+    }
+}
+```
