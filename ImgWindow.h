@@ -97,6 +97,35 @@ enum class WindowSanitizeMode {
     SnapToCenter       // Strict: If lost or off-screen, forcibly re-center on the primary monitor
 };
 
+/** WindowAnchor defines a normalized pivot point inside a window's bounding box
+ *  kept stationary during programmatic resizes and zoom scaling.
+ *  x: 0.0 = Left edge, 0.5 = Horizontal center, 1.0 = Right edge.
+ *  y: 0.0 = Top edge,  0.5 = Vertical center,   1.0 = Bottom edge.
+ *  Defaults to TopLeft (0.0, 0.0) for 100% backward compatibility.
+ */
+struct WindowAnchor {
+    float x = 0.0f;
+    float y = 0.0f;
+
+    static constexpr WindowAnchor TopLeft()      { return { 0.0f, 0.0f }; }
+    static constexpr WindowAnchor TopCenter()    { return { 0.5f, 0.0f }; }
+    static constexpr WindowAnchor TopRight()     { return { 1.0f, 0.0f }; }
+    static constexpr WindowAnchor CenterLeft()   { return { 0.0f, 0.5f }; }
+    static constexpr WindowAnchor Center()       { return { 0.5f, 0.5f }; }
+    static constexpr WindowAnchor CenterRight()  { return { 1.0f, 0.5f }; }
+    static constexpr WindowAnchor BottomLeft()   { return { 0.0f, 1.0f }; }
+    static constexpr WindowAnchor BottomCenter() { return { 0.5f, 1.0f }; }
+    static constexpr WindowAnchor BottomRight()  { return { 1.0f, 1.0f }; }
+
+    constexpr bool operator==(const WindowAnchor& o) const {
+        return (x - o.x) > -0.0001f && (x - o.x) < 0.0001f &&
+               (y - o.y) > -0.0001f && (y - o.y) < 0.0001f;
+    }
+    constexpr bool operator!=(const WindowAnchor& o) const {
+        return !(*this == o);
+    }
+};
+
 /** WindowGeometry is a lightweight parameter object for window bounds.
  * It eliminates inverted-Y boxel math and provides safe coordinate sanitization.
  */
@@ -252,19 +281,51 @@ public:
     /** Set resize limits. If set this way then the window object knows. */
     void SetWindowResizingLimits (int minW, int minH, int maxW, int maxH);
 
-    /** Sets the 1.0x baseline reference dimensions for ResizeToScale().
-     *  Initialized automatically to the window's initial construction dimensions. */
-    void SetBaselineWindowSize (int width, int height) { mBaselineWidth = width; mBaselineHeight = height; }
+    /** Sets the resting anchor pivot kept stationary by ResizeAnchored(),
+     *  ScaleWindowGeometry(), ResizeToScale(), and FitToBaselineOrUndo().
+     *  Values are clamped to [0.0f, 1.0f]. Defaults to WindowAnchor::TopLeft(). */
+    void SetWindowAnchor (WindowAnchor anchor);
 
-    /** Gets the 1.0x baseline reference dimensions */
+    /** Returns the window's resting anchor pivot. */
+    WindowAnchor GetWindowAnchor () const { return mWindowAnchor; }
+
+    /** Sets the 1.0x baseline reference window dimensions (including chrome).
+     *  Also updates the authoritative 1.0x content baseline (subtracting active
+     *  unscaled chrome), resets the logical content baseline to match, and clears
+     *  any active Fit undo snapshot. */
+    void SetBaselineWindowSize (int width, int height);
+
+    /** Gets the 1.0x baseline reference window dimensions (including chrome). */
     void GetBaselineWindowSize (int& width, int& height) const { width = mBaselineWidth; height = mBaselineHeight; }
 
+    /** Sets the authoritative 1.0x content baseline explicitly (excluding fixed chrome),
+     *  resets the logical content baseline to match, and clears any Fit undo snapshot. */
+    void SetBaselineContentSize (int content_width, int content_height);
+
+    /** Gets the authoritative 1.0x content baseline (target for [Fit]). */
+    void GetOriginalContentSize (int& width, int& height) const { width = mOriginalContentW; height = mOriginalContentH; }
+
+    /** Gets the user's current logical 1.0x content baseline (updated only by manual
+     *  border drag-resizes; never overwritten by clamped programmatic zoom or chrome changes). */
+    void GetLogicalContentSize (int& width, int& height) const { width = mLogicalContentW; height = mLogicalContentH; }
+
+    /** Sets/gets the window's tracked content zoom scale (default 1.0f).
+     *  Updated automatically by ScaleWindowGeometry() / ResizeToScale() and used by
+     *  manual-resize detection, [Fit], and Pop-Out -> Pop-In zoom continuity. */
+    void  SetCurrentZoomScale (float scale);
+    float GetCurrentZoomScale () const { return mCurrentZoomScale; }
+
+    /** Returns true when continuous zoom stepping (wheel/thumbstick notches or held +/-)
+     *  should debounce geometry resizes until the gesture pauses: true in VR (where XPLM
+     *  always center-resizes around (0.5, 0.5)) or when mWindowAnchor != controlsCorner. */
+    bool ShouldDebounceZoomResize (WindowAnchor controlsCorner = WindowAnchor::TopLeft()) const;
+
     /** Sets invariant, unscaled chrome dimensions (e.g. fixed headers, footers, or sidebars)
-     *  that should not be multiplied by font scale ratio during proportional window resizing. */
-    void SetUnscaledChrome (int fixed_width, int fixed_height) {
-        mChromeWidth  = (fixed_width > 0) ? fixed_width : 0;
-        mChromeHeight = (fixed_height > 0) ? fixed_height : 0;
-    }
+     *  that should not be multiplied by font scale ratio during proportional window resizing.
+     *  Once the window has rendered or locked its content baseline, changing chrome height
+     *  (e.g. collapsing/expanding a toolbar row) never mutates mOriginalContentW/H or
+     *  mLogicalContentW/H. */
+    void SetUnscaledChrome (int fixed_width, int fixed_height);
 
     /** Gets invariant, unscaled chrome dimensions */
     void GetUnscaledChrome (int& fixed_width, int& fixed_height) const {
@@ -279,16 +340,57 @@ public:
     static void ConvertSizeForScale (int cur_w, int cur_h, float from_scale, float to_scale, int& out_w, int& out_h,
                                      int chrome_w = 0, int chrome_h = 0);
 
-    /** Proportionally scales current window dimensions from from_scale to to_scale,
-     *  anchoring the top-left corner and clamping to min/max window limits and screen bounds.
-     *  Mode-aware: handles in-sim 2D, OS popped-out, and VR windows seamlessly.
-     *  @param avoidMenuBarConflict If true (default), prevents window top from colliding with system menu bar. */
-    bool ScaleWindowGeometry (float from_scale, float to_scale, bool avoidMenuBarConflict = true);
+    /** Core anchor-preserving programmatic resize primitive across In-Sim 2D, Popped-Out OS
+     *  (handling macOS Y-up vs. Windows/Linux Y-down), and VR.
+     *  Updates last-applied tracking and arms the 2-frame OS settle guard without overwriting
+     *  mOriginalContentW/H or mLogicalContentW/H (safe for auto-shrink-wrapping windows).
+     *  @param anchorOverride Optional temporary pivot override for this call only. */
+    bool ResizeAnchored (int new_w, int new_h,
+                         bool avoidMenuBarConflict = true,
+                         const WindowAnchor* anchorOverride = nullptr);
 
-    /** Resizes window proportionally to target_scale based on 1.0x baseline reference dimensions.
-     *  If baseline_scale != 1.0f, scales relative to baseline_scale instead.
-     *  @param avoidMenuBarConflict If true (default), prevents window top from colliding with system menu bar. */
-    bool ResizeToScale (float target_scale, float baseline_scale = 1.0f, bool avoidMenuBarConflict = true);
+    /** Proportionally scales window dimensions from from_scale to to_scale around the active
+     *  anchor (or anchorOverride) using the two-baseline model with content-budget upper-bound
+     *  uniform proportional clamping (eliminating cumulative rounding and edge-clamp drift).
+     *  Mode-aware: handles in-sim 2D, OS popped-out, and VR windows seamlessly. */
+    bool ScaleWindowGeometry (float from_scale, float to_scale,
+                              bool avoidMenuBarConflict = true,
+                              const WindowAnchor* anchorOverride = nullptr);
+
+    /** Resizes window proportionally to target_scale based on the logical 1.0x baseline
+     *  (scaled relative to baseline_scale if != 1.0f) around the active anchor (or anchorOverride),
+     *  with content-budget upper-bound uniform proportional clamping. */
+    bool ResizeToScale (float target_scale, float baseline_scale = 1.0f,
+                        bool avoidMenuBarConflict = true,
+                        const WindowAnchor* anchorOverride = nullptr);
+
+    /** Returns true if FitToBaselineOrUndo() can snap back to the authoritative 1.0x
+     *  content baseline or restore its 1-click Undo snapshot. */
+    bool CanFitToBaseline () const;
+
+    /** Returns true if a 1-click pre-Fit Undo snapshot is currently available. */
+    bool HasFitUndo () const { return mHasFitUndo; }
+
+    /** Clears any stored 1-click pre-Fit Undo snapshot. */
+    void ClearFitUndo () { mHasFitUndo = false; }
+
+    /** First call saves a 1-slot pre-Fit snapshot and snaps mLogicalContentW/H back to
+     *  mOriginalContentW/H (resizing to mOriginalContent * currentZoom around the anchor).
+     *  Second call restores the exact saved rect and logical baseline.
+     *  Automatically cleared on manual drag-resize, zoom change, or In-Sim/Pop-Out/VR switch. */
+    bool FitToBaselineOrUndo (bool avoidMenuBarConflict = true,
+                              const WindowAnchor* anchorOverride = nullptr);
+
+    /** Queries the bounding rectangle of the monitor containing this window.
+     *  In-Sim 2D: global boxel coordinates (+Y up, outT > outB).
+     *  Popped-Out OS: OS pixel coordinates (macOS +Y up, Win/Linux +Y down).
+     *  VR: returns false (no 2D monitor). */
+    bool GetMonitorBoundsForWindow (int& outL, int& outT, int& outR, int& outB) const;
+
+    /** Returns where the requested window anchor point currently sits in [0.0..1.0]
+     *  across its active monitor (0.0 = left/top, 1.0 = right/bottom), handling
+     *  negative global boxel coordinates cleanly on multi-monitor setups. */
+    bool GetAnchorMonitorFraction (WindowAnchor anchor, float& outFracX, float& outFracY) const;
 
     /** Clamps window geometry (l, t, r, b) to stay completely within legal screen boundaries,
      *  honoring top menu bar safety margins and min/max limits without mutating aspect ratio.
@@ -375,7 +477,15 @@ public:
     void SetWindowPositioningMode (XPLMWindowPositioningMode inPosMode,
                                    int                       inMonitorIdx = -1)
     { XPLMSetWindowPositioningMode (mWindowID, inPosMode, inMonitorIdx); }
-    
+
+    /** Crash-safe deferred version of SetWindowPositioningMode() for calling inside
+     *  buildInterface() / DrawWindowCB (e.g. Pop-Out / Pop-In buttons). Executes on the
+     *  next BeforeFlightModel flight loop tick via the shared deferred flight loop.
+     *  Semantics: last-write-wins per window, no-op if already in the requested mode,
+     *  and automatically unregistered in ~ImgWindow() if destroyed before dispatch. */
+    void DeferPositioningMode (XPLMWindowPositioningMode inPosMode,
+                               int                       inMonitorIdx = -1);
+
     /** Bring window to front of Z-order */
     void BringWindowToFront () { XPLMBringWindowToFront(mWindowID); }
     
@@ -384,6 +494,10 @@ public:
     
     /** Is the window actively being moved or resized by the user? */
     bool IsWindowMoving() const { return (bool)dragWhat; }
+
+    /** Is the window currently being dragged (moved, not border-resized) via in-sim
+     *  self-decorated dragging (dragWhat.wnd)? */
+    bool IsBeingDragged() const { return dragWhat.wnd; }
     
     /** @brief Define Window drag area, ie. an area in which dragging with the mouse
      * moves the entire window.
@@ -669,9 +783,20 @@ protected:
     void moveForVR();
 
     /** Converts target boxel dimensions to OS pixels using the live (OS pixel / boxel) ratio,
-     *  clamps to resizing limits and the containing OS monitor via XPLMGetAllMonitorBoundsOS(),
-     *  and preserves Y-up (macOS) vs. Y-down (Windows/Linux) OS coordinate conventions. */
-    bool ApplyBoxelSizeToPoppedOutOS (int target_boxel_w, int target_boxel_h);
+     *  anchors around mWindowAnchor (or anchorOverride), clamps to resizing limits and the
+     *  containing OS monitor via XPLMGetAllMonitorBoundsOS(), and preserves Y-up (macOS) vs.
+     *  Y-down (Windows/Linux) OS coordinate conventions. */
+    bool ApplyBoxelSizeToPoppedOutOS (int target_boxel_w, int target_boxel_h,
+                                      const WindowAnchor* anchorOverride = nullptr);
+
+    /** In-sim self-decorated move-drag lifecycle hooks (dragWhat.wnd only -- does not fire
+     *  for native OS titlebar drags on popped-out windows where XPLM owns the event loop).
+     *  onMoveStart() fires on the first actual drag movement (not on plain clicks inside
+     *  the drag bar); onMoveDrag() fires on each drag delta; onMoveEnd(committed) fires
+     *  on mouse release (committed = true) or drag abort/cancel (committed = false). */
+    virtual void onMoveStart() {}
+    virtual void onMoveDrag() {}
+    virtual void onMoveEnd(bool /*committed*/) {}
     
     /** A hook called right before ImGui::Begin in case you want to set up something
      * before interface building begins
@@ -756,15 +881,22 @@ private:
         XPLMMouseStatus inMouse,
         void *inRefcon);
 
+    struct PendingPositioningMode {
+        ImgWindow*                window = nullptr;
+        XPLMWindowPositioningMode mode   = xplm_WindowPositionFree;
+        int                       monitorIndex = -1;
+    };
+
     static float SelfDestructCallback(float inElapsedSinceLastCall,
                                       float inElapsedTimeSinceLastFlightLoop,
                                       int inCounter,
                                       void *inRefcon);
     static void ScheduleDeferredFlightLoop();
-    static std::queue<ImgWindow *>  sPendingDestruction;
-    static std::queue<XPLMCommandRef> sPendingCommands;
-    static XPLMFlightLoopID         sSelfDestructHandler;
-    static DynamicCursorQueryFn     sDynamicCursorQueryFn;
+    static std::queue<ImgWindow *>              sPendingDestruction;
+    static std::queue<XPLMCommandRef>           sPendingCommands;
+    static std::vector<PendingPositioningMode>  sPendingPositioningModes;
+    static XPLMFlightLoopID                     sSelfDestructHandler;
+    static DynamicCursorQueryFn                 sDynamicCursorQueryFn;
 
     bool IsEffectiveImgCursorEnabled() const;
 
@@ -831,13 +963,59 @@ private:
     int maxWidth    = INT_MAX;
     int maxHeight   = INT_MAX;
 
-    /** 1.0x baseline reference dimensions for ResizeToScale() */
+    /** 1.0x baseline reference dimensions (total window incl. chrome) */
     int mBaselineWidth  = 0;
     int mBaselineHeight = 0;
 
     /** Invariant unscaled chrome dimensions (fixed headers, footers, sidebars) */
     int mChromeWidth    = 0;
     int mChromeHeight   = 0;
+
+    /** Resting anchor pivot kept stationary by anchored resizes & zoom scaling */
+    WindowAnchor mWindowAnchor = WindowAnchor::TopLeft();
+
+    /** Two-baseline 1.0x content model (excluding mChromeWidth / mChromeHeight):
+     *  - mOriginalContentW/H: authoritative baseline (target for [Fit]).
+     *  - mLogicalContentW/H: user logical baseline (updated ONLY by manual drag-resizes). */
+    int   mOriginalContentW         = 0;
+    int   mOriginalContentH         = 0;
+    int   mLogicalContentW          = 0;
+    int   mLogicalContentH          = 0;
+    bool  mHasLockedContentBaseline = false;
+    float mCurrentZoomScale         = 1.0f;
+
+    /** Last programmatically applied dimensions & mode-transition hygiene */
+    enum class WindowMode { InSim, PoppedOut, VR };
+    WindowMode mLastObservedMode       = WindowMode::InSim;
+    bool       mHasLastObservedMode    = false;
+    int        mLastAppliedW           = 0;
+    int        mLastAppliedH           = 0;
+    int        mLastAppliedOsW         = 0;
+    int        mLastAppliedOsH         = 0;
+    double     mLastOsScaleX           = 0.0;
+    double     mLastOsScaleY           = 0.0;
+    int        mSettleFramesRemaining  = 0;
+
+    /** 1-click pre-Fit Undo snapshot (cleared on manual resize, zoom, or mode transition) */
+    bool       mHasFitUndo      = false;
+    WindowMode mFitUndoMode     = WindowMode::InSim;
+    int        mFitUndoL        = 0;
+    int        mFitUndoT        = 0;
+    int        mFitUndoR        = 0;
+    int        mFitUndoB        = 0;
+    int        mFitUndoLogicalW = 0;
+    int        mFitUndoLogicalH = 0;
+
+    /** True once an in-sim move drag (dragWhat.wnd) has emitted onMoveStart() */
+    bool       mMoveDragActive  = false;
+
+    /** Internal helpers for two-baseline uniform clamping & mode/resize tracking */
+    WindowMode GetWindowModeInternal() const;
+    void SyncLastAppliedGeometry(int settleFrames = 0);
+    bool ComputeUniformScaledSize(int logicalW, int logicalH, float targetScale,
+                                  bool avoidMenuBarConflict, int& outW, int& outH) const;
+    void TrackGeometryAndModeTransitions();
+    void FinishActiveMoveDrag(bool committed);
 
     /** Active top menu bar margin in boxels */
     static int sTopMenuBarMargin;

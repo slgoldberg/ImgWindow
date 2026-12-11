@@ -496,6 +496,10 @@ ImgWindow::ImgWindow(
     bool cursors) :
     mFirstRender(true),
     mFontAtlas(sFontAtlas),
+    mTop(top),
+    mBottom(bottom),
+    mLeft(left),
+    mRight(right),
     bHandleWndResize(xplm_WindowDecorationSelfDecoratedResizable == decoration),
     mDecoration(decoration),
     mPreferredLayer(layer),
@@ -650,8 +654,14 @@ ImgWindow::ImgWindow(
         mWindowID = dyna::XPLMCreateWindowEx(&windowParams);
     }
 
-    mBaselineWidth = right - left;
-    mBaselineHeight = top - bottom;
+    mBaselineWidth    = right - left;
+    mBaselineHeight   = top - bottom;
+    mOriginalContentW = (std::max)(1, mBaselineWidth - mChromeWidth);
+    mOriginalContentH = (std::max)(1, mBaselineHeight - mChromeHeight);
+    mLogicalContentW  = mOriginalContentW;
+    mLogicalContentH  = mOriginalContentH;
+    mLastAppliedW     = mBaselineWidth;
+    mLastAppliedH     = mBaselineHeight;
 
 #if defined(XPLM301)
     // Initialize VR window geometry with the window's initial aspect ratio:
@@ -665,6 +675,17 @@ ImgWindow::ImgWindow(
 
 ImgWindow::~ImgWindow()
 {
+    mMoveDragActive = false;
+    // Unregister any pending deferred positioning-mode change so SelfDestructCallback
+    // can never dereference a destroyed ImgWindow.
+    for (auto it = sPendingPositioningModes.begin(); it != sPendingPositioningModes.end(); ) {
+        if (it->window == this) {
+            it = sPendingPositioningModes.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
     ImGuiContext* prevContext = ImGui::GetCurrentContext();
     ImGui::SetCurrentContext(mImGuiContext);
 #ifdef IMGUI_V192_REFACTOR
@@ -1128,47 +1149,14 @@ struct FindBestOSMonitorCtx {
     OSMonitorRect bestMon{};
     bool found = false;
 };
-} // namespace
 
-bool
-ImgWindow::ApplyBoxelSizeToPoppedOutOS (int target_boxel_w, int target_boxel_h)
+static bool FindBestOSMonitorForRect(int ol, int ot, int or_, int ob, OSMonitorRect& outMon)
 {
-    if (!mWindowID || !IsPoppedOut())
-        return false;
-
-    int bl = 0, bt = 0, br = 0, bb = 0;
-    GetWindowGeometry(bl, bt, br, bb);
-    const int bx_w = br - bl;
-    const int bx_h = bt - bb;
-
-    int ol = 0, ot = 0, or_ = 0, ob = 0;
-    GetWindowGeometryOS(ol, ot, or_, ob);
-    const int os_w = std::abs(or_ - ol);
-    const int os_h = std::abs(ot - ob);
-    if (bx_w <= 0 || bx_h <= 0 || os_w <= 0 || os_h <= 0)
-        return false;
-
-    const double px_per_bx_x = static_cast<double>(os_w) / static_cast<double>(bx_w);
-    const double px_per_bx_y = static_cast<double>(os_h) / static_cast<double>(bx_h);
-
-    const int clamped_bx_w = ImClamp(target_boxel_w, minWidth, maxWidth);
-    const int clamped_bx_h = ImClamp(target_boxel_h, minHeight, maxHeight);
-
-    int new_os_w = (std::max)(1, static_cast<int>(std::round(static_cast<double>(clamped_bx_w) * px_per_bx_x)));
-    int new_os_h = (std::max)(1, static_cast<int>(std::round(static_cast<double>(clamped_bx_h) * px_per_bx_y)));
-
-    const bool y_down = (ob >= ot);
-
-    const int winMinX = (std::min)(ol, or_);
-    const int winMaxX = (std::max)(ol, or_);
-    const int winMinY = (std::min)(ot, ob);
-    const int winMaxY = (std::max)(ot, ob);
-
-    int new_l = winMinX;
-    int new_t = ot;
-
 #if defined(XPLM300)
-    FindBestOSMonitorCtx ctx{winMinX, winMinY, winMaxX, winMaxY};
+    FindBestOSMonitorCtx ctx{
+        (std::min)(ol, or_), (std::min)(ot, ob),
+        (std::max)(ol, or_), (std::max)(ot, ob)
+    };
     XPLMGetAllMonitorBoundsOS([](int /*idx*/, int inL, int inT, int inR, int inB, void* refcon) {
         auto* c = static_cast<FindBestOSMonitorCtx*>(refcon);
         OSMonitorRect mon{inL, inT, inR, inB};
@@ -1197,12 +1185,272 @@ ImgWindow::ApplyBoxelSizeToPoppedOutOS (int target_boxel_w, int target_boxel_h)
             c->bestMon = mon;
         }
     }, &ctx);
-
     if (ctx.found) {
-        const int monMinX = ctx.bestMon.minX();
-        const int monMaxX = ctx.bestMon.maxX();
-        const int monMinY = ctx.bestMon.minY();
-        const int monMaxY = ctx.bestMon.maxY();
+        outMon = ctx.bestMon;
+        return true;
+    }
+#else
+    (void)ol; (void)ot; (void)or_; (void)ob; (void)outMon;
+#endif
+    return false;
+}
+
+static WindowAnchor ClampAnchorNormalized(WindowAnchor a)
+{
+    a.x = ImClamp(a.x, 0.0f, 1.0f);
+    a.y = ImClamp(a.y, 0.0f, 1.0f);
+    return a;
+}
+} // namespace
+
+ImgWindow::WindowMode
+ImgWindow::GetWindowModeInternal() const
+{
+    if (!mWindowID) return WindowMode::InSim;
+    if (IsInVR()) return WindowMode::VR;
+    if (IsPoppedOut()) return WindowMode::PoppedOut;
+    return WindowMode::InSim;
+}
+
+void
+ImgWindow::SetWindowAnchor (WindowAnchor anchor)
+{
+    mWindowAnchor = ClampAnchorNormalized(anchor);
+}
+
+void
+ImgWindow::SetBaselineWindowSize (int width, int height)
+{
+    mBaselineWidth  = width;
+    mBaselineHeight = height;
+    if (width > 0 && height > 0) {
+        mOriginalContentW = (std::max)(1, width  - mChromeWidth);
+        mOriginalContentH = (std::max)(1, height - mChromeHeight);
+        mLogicalContentW  = mOriginalContentW;
+        mLogicalContentH  = mOriginalContentH;
+        mHasLockedContentBaseline = true;
+    }
+    ClearFitUndo();
+}
+
+void
+ImgWindow::SetBaselineContentSize (int content_width, int content_height)
+{
+    mOriginalContentW = (std::max)(1, content_width);
+    mOriginalContentH = (std::max)(1, content_height);
+    mLogicalContentW  = mOriginalContentW;
+    mLogicalContentH  = mOriginalContentH;
+    mBaselineWidth    = mOriginalContentW + mChromeWidth;
+    mBaselineHeight   = mOriginalContentH + mChromeHeight;
+    mHasLockedContentBaseline = true;
+    ClearFitUndo();
+}
+
+void
+ImgWindow::SetCurrentZoomScale (float scale)
+{
+    if (scale > 0.001f) {
+        mCurrentZoomScale = scale;
+    }
+}
+
+bool
+ImgWindow::ShouldDebounceZoomResize (WindowAnchor controlsCorner) const
+{
+    if (IsInVR()) {
+        return true;
+    }
+    return mWindowAnchor != ClampAnchorNormalized(controlsCorner);
+}
+
+void
+ImgWindow::SetUnscaledChrome (int fixed_width, int fixed_height)
+{
+    mChromeWidth  = (fixed_width > 0) ? fixed_width : 0;
+    mChromeHeight = (fixed_height > 0) ? fixed_height : 0;
+    // Before the content baseline locks (e.g. during subclass constructor setup),
+    // subtract initial chrome from construction dimensions to derive 1.0x content size.
+    // Once locked, dynamic chrome changes (e.g. collapsing/expanding Row 2) NEVER
+    // mutate mOriginalContentW/H or mLogicalContentW/H.
+    if (!mHasLockedContentBaseline && mBaselineWidth > 0 && mBaselineHeight > 0) {
+        mOriginalContentW = (std::max)(1, mBaselineWidth  - mChromeWidth);
+        mOriginalContentH = (std::max)(1, mBaselineHeight - mChromeHeight);
+        mLogicalContentW  = mOriginalContentW;
+        mLogicalContentH  = mOriginalContentH;
+    }
+}
+
+void
+ImgWindow::SyncLastAppliedGeometry (int settleFrames)
+{
+    if (!mWindowID) return;
+    if (settleFrames > mSettleFramesRemaining) {
+        mSettleFramesRemaining = settleFrames;
+    }
+    if (IsInVR()) {
+        int w = 0, h = 0;
+        GetWindowGeometryVR(w, h);
+        if (w > 0 && h > 0) {
+            mLastAppliedW = w;
+            mLastAppliedH = h;
+        }
+        return;
+    }
+    int l = 0, t = 0, r = 0, b = 0;
+    GetWindowGeometry(l, t, r, b);
+    const int bx_w = r - l;
+    const int bx_h = t - b;
+    if (bx_w > 0 && bx_h > 0) {
+        mLastAppliedW = bx_w;
+        mLastAppliedH = bx_h;
+    }
+    if (IsPoppedOut()) {
+        int ol = 0, ot = 0, or_ = 0, ob = 0;
+        GetWindowGeometryOS(ol, ot, or_, ob);
+        const int os_w = std::abs(or_ - ol);
+        const int os_h = std::abs(ot - ob);
+        if (os_w > 0 && os_h > 0) {
+            mLastAppliedOsW = os_w;
+            mLastAppliedOsH = os_h;
+            if (bx_w > 0 && bx_h > 0) {
+                mLastOsScaleX = static_cast<double>(os_w) / static_cast<double>(bx_w);
+                mLastOsScaleY = static_cast<double>(os_h) / static_cast<double>(bx_h);
+            }
+        }
+    }
+}
+
+bool
+ImgWindow::GetMonitorBoundsForWindow (int& outL, int& outT, int& outR, int& outB) const
+{
+    if (!mWindowID || IsInVR()) {
+        return false;
+    }
+    if (IsPoppedOut()) {
+        int ol = 0, ot = 0, or_ = 0, ob = 0;
+        GetWindowGeometryOS(ol, ot, or_, ob);
+        OSMonitorRect mon{};
+        if (!FindBestOSMonitorForRect(ol, ot, or_, ob, mon)) {
+            return false;
+        }
+        outL = mon.l;
+        outT = mon.t;
+        outR = mon.r;
+        outB = mon.b;
+        return true;
+    }
+    int l = 0, t = 0, r = 0, b = 0;
+    GetWindowGeometry(l, t, r, b);
+    bool isMain = true;
+    FindTargetGlobalMonitor(l, t, r, b, outL, outT, outR, outB, isMain);
+    return (outR > outL && outT > outB);
+}
+
+bool
+ImgWindow::GetAnchorMonitorFraction (WindowAnchor anchor, float& outFracX, float& outFracY) const
+{
+    if (!mWindowID || IsInVR()) {
+        return false;
+    }
+    const WindowAnchor a = ClampAnchorNormalized(anchor);
+
+    if (IsPoppedOut()) {
+        int ol = 0, ot = 0, or_ = 0, ob = 0;
+        GetWindowGeometryOS(ol, ot, or_, ob);
+        OSMonitorRect mon{};
+        if (!FindBestOSMonitorForRect(ol, ot, or_, ob, mon)) {
+            return false;
+        }
+        const int monMinX = mon.minX();
+        const int monMaxX = mon.maxX();
+        const int monMinY = mon.minY();
+        const int monMaxY = mon.maxY();
+        const float monW = static_cast<float>(monMaxX - monMinX);
+        const float monH = static_cast<float>(monMaxY - monMinY);
+        if (monW <= 0.0f || monH <= 0.0f) return false;
+
+        const bool y_down = (ob > ot);
+        const float winMinX = static_cast<float>((std::min)(ol, or_));
+        const float osW = static_cast<float>(std::abs(or_ - ol));
+        const float osH = static_cast<float>(std::abs(ot - ob));
+        const float px = winMinX + osW * a.x;
+        outFracX = ImClamp((px - static_cast<float>(monMinX)) / monW, 0.0f, 1.0f);
+        if (y_down) {
+            const float py = static_cast<float>(ot) + osH * a.y;
+            outFracY = ImClamp((py - static_cast<float>(monMinY)) / monH, 0.0f, 1.0f);
+        } else {
+            const float py = static_cast<float>(ot) - osH * a.y;
+            outFracY = ImClamp((static_cast<float>(monMaxY) - py) / monH, 0.0f, 1.0f);
+        }
+        return true;
+    }
+
+    int l = 0, t = 0, r = 0, b = 0;
+    GetWindowGeometry(l, t, r, b);
+    int monL = 0, monT = 0, monR = 0, monB = 0;
+    bool isMain = true;
+    FindTargetGlobalMonitor(l, t, r, b, monL, monT, monR, monB, isMain);
+    const float monW = static_cast<float>(monR - monL);
+    const float monH = static_cast<float>(monT - monB);
+    if (monW <= 0.0f || monH <= 0.0f) return false;
+
+    const float px = static_cast<float>(l) + static_cast<float>(r - l) * a.x;
+    const float py = static_cast<float>(t) - static_cast<float>(t - b) * a.y;
+    outFracX = ImClamp((px - static_cast<float>(monL)) / monW, 0.0f, 1.0f);
+    outFracY = ImClamp((static_cast<float>(monT) - py) / monH, 0.0f, 1.0f);
+    return true;
+}
+
+bool
+ImgWindow::ApplyBoxelSizeToPoppedOutOS (int target_boxel_w, int target_boxel_h,
+                                        const WindowAnchor* anchorOverride)
+{
+    if (!mWindowID || !IsPoppedOut())
+        return false;
+
+    int bl = 0, bt = 0, br = 0, bb = 0;
+    GetWindowGeometry(bl, bt, br, bb);
+    const int bx_w = br - bl;
+    const int bx_h = bt - bb;
+
+    int ol = 0, ot = 0, or_ = 0, ob = 0;
+    GetWindowGeometryOS(ol, ot, or_, ob);
+    const int os_w = std::abs(or_ - ol);
+    const int os_h = std::abs(ot - ob);
+    if (bx_w <= 0 || bx_h <= 0 || os_w <= 0 || os_h <= 0)
+        return false;
+
+    const double px_per_bx_x = static_cast<double>(os_w) / static_cast<double>(bx_w);
+    const double px_per_bx_y = static_cast<double>(os_h) / static_cast<double>(bx_h);
+
+    const int clamped_bx_w = ImClamp(target_boxel_w, minWidth, maxWidth);
+    const int clamped_bx_h = ImClamp(target_boxel_h, minHeight, maxHeight);
+
+    int new_os_w = (std::max)(1, static_cast<int>(std::round(static_cast<double>(clamped_bx_w) * px_per_bx_x)));
+    int new_os_h = (std::max)(1, static_cast<int>(std::round(static_cast<double>(clamped_bx_h) * px_per_bx_y)));
+
+    // Windows / Linux OS coordinates are +Y DOWN (ob > ot); macOS Cocoa is +Y UP (ot > ob).
+    const bool y_down = (ob > ot);
+    const WindowAnchor a = ClampAnchorNormalized(anchorOverride ? *anchorOverride : mWindowAnchor);
+
+    const int winMinX = (std::min)(ol, or_);
+    const int px = winMinX + static_cast<int>(std::round(static_cast<double>(os_w) * static_cast<double>(a.x)));
+    int new_l = px - static_cast<int>(std::round(static_cast<double>(new_os_w) * static_cast<double>(a.x)));
+    int new_t = ot;
+    if (y_down) {
+        const int py = ot + static_cast<int>(std::round(static_cast<double>(os_h) * static_cast<double>(a.y)));
+        new_t = py - static_cast<int>(std::round(static_cast<double>(new_os_h) * static_cast<double>(a.y)));
+    } else {
+        const int py = ot - static_cast<int>(std::round(static_cast<double>(os_h) * static_cast<double>(a.y)));
+        new_t = py + static_cast<int>(std::round(static_cast<double>(new_os_h) * static_cast<double>(a.y)));
+    }
+
+    OSMonitorRect bestMon{};
+    if (FindBestOSMonitorForRect(ol, ot, or_, ob, bestMon)) {
+        const int monMinX = bestMon.minX();
+        const int monMaxX = bestMon.maxX();
+        const int monMinY = bestMon.minY();
+        const int monMaxY = bestMon.maxY();
         const int avail_w = monMaxX - monMinX;
         const int avail_h = monMaxY - monMinY;
         if (avail_w > 0 && new_os_w > avail_w) new_os_w = avail_w;
@@ -1219,120 +1467,413 @@ ImgWindow::ApplyBoxelSizeToPoppedOutOS (int target_boxel_w, int target_boxel_h)
             if (new_t - new_os_h < monMinY) new_t = (std::min)(monMaxY, monMinY + new_os_h);
         }
     }
-#endif
 
     const int new_r = new_l + new_os_w;
     const int new_b = y_down ? (new_t + new_os_h) : (new_t - new_os_h);
     SetWindowGeometryOS(new_l, new_t, new_r, new_b);
+
+    mLastAppliedW          = (px_per_bx_x > 0.0) ? static_cast<int>(std::round(static_cast<double>(new_os_w) / px_per_bx_x)) : clamped_bx_w;
+    mLastAppliedH          = (px_per_bx_y > 0.0) ? static_cast<int>(std::round(static_cast<double>(new_os_h) / px_per_bx_y)) : clamped_bx_h;
+    mLastAppliedOsW        = new_os_w;
+    mLastAppliedOsH        = new_os_h;
+    mLastOsScaleX          = px_per_bx_x;
+    mLastOsScaleY          = px_per_bx_y;
+    mSettleFramesRemaining = 2;
     return true;
 }
 
 bool
-ImgWindow::ScaleWindowGeometry (float from_scale, float to_scale, bool avoidMenuBarConflict)
+ImgWindow::ResizeAnchored (int new_w, int new_h,
+                           bool avoidMenuBarConflict,
+                           const WindowAnchor* anchorOverride)
 {
-    if (from_scale <= 0.001f || to_scale <= 0.001f || !mWindowID)
+    if (!mWindowID || new_w <= 0 || new_h <= 0)
         return false;
 
-    float ratio = to_scale / from_scale;
-    if (std::abs(ratio - 1.0f) < 0.0001f)
-        return true;
-
     if (IsInVR()) {
-        int cur_w = 0, cur_h = 0;
-        GetWindowGeometryVR(cur_w, cur_h);
-        if (cur_w <= 0 || cur_h <= 0) return false;
-
-        int scalable_w = (std::max)(0, cur_w - mChromeWidth);
-        int scalable_h = (std::max)(0, cur_h - mChromeHeight);
-
-        int new_w = mChromeWidth  + (int)std::round((float)scalable_w * ratio);
-        int new_h = mChromeHeight + (int)std::round((float)scalable_h * ratio);
-
-        new_w = ImClamp(new_w, minWidth, maxWidth);
-        new_h = ImClamp(new_h, minHeight, maxHeight);
-
-        SetWindowGeometryVR(new_w, new_h);
+        const int clamped_w = ImClamp(new_w, minWidth, maxWidth);
+        const int clamped_h = ImClamp(new_h, minHeight, maxHeight);
+        SetWindowGeometryVR(clamped_w, clamped_h);
+        mLastAppliedW          = clamped_w;
+        mLastAppliedH          = clamped_h;
+        mSettleFramesRemaining = 2;
         return true;
     }
 
     if (IsPoppedOut()) {
-        int l = 0, t = 0, r = 0, b = 0;
-        GetWindowGeometry(l, t, r, b);
-        const int bx_w = r - l;
-        const int bx_h = t - b;
-        if (bx_w <= 0 || bx_h <= 0) return false;
-
-        const int scalable_w = (std::max)(0, bx_w - mChromeWidth);
-        const int scalable_h = (std::max)(0, bx_h - mChromeHeight);
-        const int target_bx_w = mChromeWidth  + static_cast<int>(std::round(static_cast<float>(scalable_w) * ratio));
-        const int target_bx_h = mChromeHeight + static_cast<int>(std::round(static_cast<float>(scalable_h) * ratio));
-        return ApplyBoxelSizeToPoppedOutOS(target_bx_w, target_bx_h);
+        return ApplyBoxelSizeToPoppedOutOS(new_w, new_h, anchorOverride);
     }
 
-    // Standard in-simulator 2D window:
     int l = 0, t = 0, r = 0, b = 0;
     GetWindowGeometry(l, t, r, b);
-    int cur_w = r - l;
-    int cur_h = t - b;
-    if (cur_w <= 0 || cur_h <= 0) return false;
+    const int cur_w = r - l;
+    const int cur_h = t - b;
+    if (cur_w <= 0 || cur_h <= 0)
+        return false;
 
-    int scalable_w = (std::max)(0, cur_w - mChromeWidth);
-    int scalable_h = (std::max)(0, cur_h - mChromeHeight);
+    const int clamped_w = ImClamp(new_w, minWidth, maxWidth);
+    const int clamped_h = ImClamp(new_h, minHeight, maxHeight);
+    const WindowAnchor a = ClampAnchorNormalized(anchorOverride ? *anchorOverride : mWindowAnchor);
 
-    int new_w = mChromeWidth  + (int)std::round((float)scalable_w * ratio);
-    int new_h = mChromeHeight + (int)std::round((float)scalable_h * ratio);
+    // In-Sim 2D boxels: +X right, +Y UP (t > b)
+    const int px = l + static_cast<int>(std::round(static_cast<float>(cur_w) * a.x));
+    const int py = t - static_cast<int>(std::round(static_cast<float>(cur_h) * a.y));
+    int new_l = px - static_cast<int>(std::round(static_cast<float>(clamped_w) * a.x));
+    int new_t = py + static_cast<int>(std::round(static_cast<float>(clamped_h) * a.y));
+    int new_r = new_l + clamped_w;
+    int new_b = new_t - clamped_h;
 
-    int new_l = l;
-    int new_t = t;
-    int new_r = new_l + new_w;
-    int new_b = new_t - new_h;
-
-    int top_margin = avoidMenuBarConflict ? GetEffectiveTopMargin() : 0;
+    const int top_margin = avoidMenuBarConflict ? GetEffectiveTopMargin() : 0;
     ClampGeometryToScreen(new_l, new_t, new_r, new_b, minWidth, minHeight, maxWidth, maxHeight, top_margin);
 
     SetWindowGeometry(new_l, new_t, new_r, new_b);
+    mLeft                  = new_l;
+    mTop                   = new_t;
+    mRight                 = new_r;
+    mBottom                = new_b;
+    mLastAppliedW          = new_r - new_l;
+    mLastAppliedH          = new_t - new_b;
+    mSettleFramesRemaining = 2;
     return true;
 }
 
 bool
-ImgWindow::ResizeToScale (float target_scale, float baseline_scale, bool avoidMenuBarConflict)
+ImgWindow::ComputeUniformScaledSize (int logicalW, int logicalH, float targetScale,
+                                     bool avoidMenuBarConflict, int& outW, int& outH) const
+{
+    if (logicalW <= 0 || logicalH <= 0 || targetScale <= 0.001f || !mWindowID)
+        return false;
+
+    // Determine upper-bound total window ceiling (in boxels) for the active mode/monitor.
+    int ceilW = maxWidth;
+    int ceilH = maxHeight;
+
+    if (IsPoppedOut()) {
+        int bl = 0, bt = 0, br = 0, bb = 0;
+        GetWindowGeometry(bl, bt, br, bb);
+        const int bx_w = br - bl;
+        const int bx_h = bt - bb;
+        int ol = 0, ot = 0, or_ = 0, ob = 0;
+        GetWindowGeometryOS(ol, ot, or_, ob);
+        const int os_w = std::abs(or_ - ol);
+        const int os_h = std::abs(ot - ob);
+        OSMonitorRect bestMon{};
+        if (bx_w > 0 && bx_h > 0 && os_w > 0 && os_h > 0 &&
+            FindBestOSMonitorForRect(ol, ot, or_, ob, bestMon)) {
+            const double px_per_bx_x = static_cast<double>(os_w) / static_cast<double>(bx_w);
+            const double px_per_bx_y = static_cast<double>(os_h) / static_cast<double>(bx_h);
+            const int monBxW = static_cast<int>(std::floor(static_cast<double>(bestMon.maxX() - bestMon.minX()) / px_per_bx_x));
+            const int monBxH = static_cast<int>(std::floor(static_cast<double>(bestMon.maxY() - bestMon.minY()) / px_per_bx_y));
+            if (monBxW > 0) ceilW = (std::min)(ceilW, monBxW);
+            if (monBxH > 0) ceilH = (std::min)(ceilH, monBxH);
+        }
+    } else if (!IsInVR()) {
+        int l = 0, t = 0, r = 0, b = 0;
+        GetWindowGeometry(l, t, r, b);
+        int sL = 0, sT = 0, sR = 0, sB = 0;
+        bool isMain = true;
+        FindTargetGlobalMonitor(l, t, r, b, sL, sT, sR, sB, isMain);
+        const int topMargin = isMain
+            ? (avoidMenuBarConflict ? GetEffectiveTopMargin() : 0)
+            : 0;
+        const int availW = sR - sL;
+        const int availH = (sT - topMargin) - sB;
+        if (availW > 0) ceilW = (std::min)(ceilW, availW);
+        if (availH > 0) ceilH = (std::min)(ceilH, availH);
+    }
+
+    // Content-budget upper-bound uniform proportional clamping:
+    // Subtract fixed 1.0x chrome from upper ceiling FIRST, then cap eff_scale uniformly
+    // across both axes so hitting a monitor edge or maxWidth/maxHeight preserves exact W:H.
+    // Lower bounds (minWidth/minHeight) are NOT coupled across axes (handled per-axis in ResizeAnchored).
+    float eff_scale = targetScale;
+    if (ceilW < INT_MAX) {
+        const int maxContentW = (std::max)(1, ceilW - mChromeWidth);
+        const float maxScaleX = static_cast<float>(maxContentW) / static_cast<float>(logicalW);
+        if (maxScaleX < eff_scale) eff_scale = maxScaleX;
+    }
+    if (ceilH < INT_MAX) {
+        const int maxContentH = (std::max)(1, ceilH - mChromeHeight);
+        const float maxScaleY = static_cast<float>(maxContentH) / static_cast<float>(logicalH);
+        if (maxScaleY < eff_scale) eff_scale = maxScaleY;
+    }
+    if (eff_scale < 0.001f) eff_scale = 0.001f;
+
+    outW = mChromeWidth  + (std::max)(1, static_cast<int>(std::round(static_cast<float>(logicalW) * eff_scale)));
+    outH = mChromeHeight + (std::max)(1, static_cast<int>(std::round(static_cast<float>(logicalH) * eff_scale)));
+    return true;
+}
+
+bool
+ImgWindow::ScaleWindowGeometry (float from_scale, float to_scale,
+                                bool avoidMenuBarConflict,
+                                const WindowAnchor* anchorOverride)
+{
+    if (from_scale <= 0.001f || to_scale <= 0.001f || !mWindowID)
+        return false;
+
+    // Lazy initialization for legacy callers that never called SetBaselineWindowSize/ContentSize:
+    if (mLogicalContentW <= 0 || mLogicalContentH <= 0) {
+        int cur_w = 0, cur_h = 0;
+        if (IsInVR()) {
+            GetWindowGeometryVR(cur_w, cur_h);
+        } else {
+            int l = 0, t = 0, r = 0, b = 0;
+            GetWindowGeometry(l, t, r, b);
+            cur_w = r - l;
+            cur_h = t - b;
+        }
+        if (cur_w <= 0 || cur_h <= 0) return false;
+        mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_w - mChromeWidth)) / from_scale)));
+        mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_h - mChromeHeight)) / from_scale)));
+        if (mOriginalContentW <= 0 || mOriginalContentH <= 0) {
+            mOriginalContentW = mLogicalContentW;
+            mOriginalContentH = mLogicalContentH;
+        }
+    }
+    mHasLockedContentBaseline = true;
+
+    const float ratio = to_scale / from_scale;
+    if (std::abs(ratio - 1.0f) < 0.0001f) {
+        mCurrentZoomScale = to_scale;
+        return true;
+    }
+
+    mCurrentZoomScale = to_scale;
+    ClearFitUndo();
+
+    int target_w = 0, target_h = 0;
+    if (!ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, to_scale, avoidMenuBarConflict, target_w, target_h))
+        return false;
+
+    return ResizeAnchored(target_w, target_h, avoidMenuBarConflict, anchorOverride);
+}
+
+bool
+ImgWindow::ResizeToScale (float target_scale, float baseline_scale,
+                          bool avoidMenuBarConflict,
+                          const WindowAnchor* anchorOverride)
 {
     if (target_scale <= 0.001f || baseline_scale <= 0.001f || !mWindowID)
         return false;
 
-    if (mBaselineWidth > 0 && mBaselineHeight > 0) {
-        float effective_scale = target_scale / baseline_scale;
-        int scalable_base_w = (std::max)(0, mBaselineWidth - mChromeWidth);
-        int scalable_base_h = (std::max)(0, mBaselineHeight - mChromeHeight);
-        int target_w = mChromeWidth  + (int)std::round((float)scalable_base_w * effective_scale);
-        int target_h = mChromeHeight + (int)std::round((float)scalable_base_h * effective_scale);
+    const float effective_scale = target_scale / baseline_scale;
+    if (mLogicalContentW > 0 && mLogicalContentH > 0) {
+        mHasLockedContentBaseline = true;
+        mCurrentZoomScale = effective_scale;
+        ClearFitUndo();
 
-        if (IsInVR()) {
-            target_w = ImClamp(target_w, minWidth, maxWidth);
-            target_h = ImClamp(target_h, minHeight, maxHeight);
-            SetWindowGeometryVR(target_w, target_h);
-            return true;
+        int target_w = 0, target_h = 0;
+        if (!ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, effective_scale, avoidMenuBarConflict, target_w, target_h))
+            return false;
+
+        return ResizeAnchored(target_w, target_h, avoidMenuBarConflict, anchorOverride);
+    }
+
+    return ScaleWindowGeometry(baseline_scale, target_scale, avoidMenuBarConflict, anchorOverride);
+}
+
+bool
+ImgWindow::CanFitToBaseline () const
+{
+    if (mHasFitUndo) {
+        return true;
+    }
+    if (mOriginalContentW <= 0 || mOriginalContentH <= 0) {
+        return false;
+    }
+    return (std::abs(mLogicalContentW - mOriginalContentW) > 2) ||
+           (std::abs(mLogicalContentH - mOriginalContentH) > 2);
+}
+
+bool
+ImgWindow::FitToBaselineOrUndo (bool avoidMenuBarConflict,
+                                const WindowAnchor* anchorOverride)
+{
+    if (!mWindowID || mOriginalContentW <= 0 || mOriginalContentH <= 0)
+        return false;
+
+    const WindowMode curMode = GetWindowModeInternal();
+
+    if (mHasFitUndo) {
+        // Guard: never replay an in-sim boxel rect into SetWindowGeometryOS or vice versa.
+        if (mFitUndoMode != curMode) {
+            mHasFitUndo = false;
+            return false;
         }
+        mLogicalContentW = mFitUndoLogicalW;
+        mLogicalContentH = mFitUndoLogicalH;
+        mHasFitUndo      = false;
 
-        if (IsPoppedOut()) {
-            return ApplyBoxelSizeToPoppedOutOS(target_w, target_h);
+        if (curMode == WindowMode::VR) {
+            SetWindowGeometryVR(mFitUndoR, mFitUndoT);
+            mLastAppliedW          = mFitUndoR;
+            mLastAppliedH          = mFitUndoT;
+            mSettleFramesRemaining = 2;
+        } else if (curMode == WindowMode::PoppedOut) {
+            SetWindowGeometryOS(mFitUndoL, mFitUndoT, mFitUndoR, mFitUndoB);
+            SyncLastAppliedGeometry(2);
+        } else {
+            int l = mFitUndoL, t = mFitUndoT, r = mFitUndoR, b = mFitUndoB;
+            const int top_margin = avoidMenuBarConflict ? GetEffectiveTopMargin() : 0;
+            ClampGeometryToScreen(l, t, r, b, minWidth, minHeight, maxWidth, maxHeight, top_margin);
+            SetWindowGeometry(l, t, r, b);
+            mLeft                  = l;
+            mTop                   = t;
+            mRight                 = r;
+            mBottom                = b;
+            mLastAppliedW          = r - l;
+            mLastAppliedH          = t - b;
+            mSettleFramesRemaining = 2;
         }
-
-        int l = 0, t = 0, r = 0, b = 0;
-        GetWindowGeometry(l, t, r, b);
-        int new_l = l;
-        int new_t = t;
-        int new_r = new_l + target_w;
-        int new_b = new_t - target_h;
-
-        int top_margin = avoidMenuBarConflict ? GetEffectiveTopMargin() : 0;
-        ClampGeometryToScreen(new_l, new_t, new_r, new_b, minWidth, minHeight, maxWidth, maxHeight, top_margin);
-
-        SetWindowGeometry(new_l, new_t, new_r, new_b);
         return true;
     }
 
-    return ScaleWindowGeometry(baseline_scale, target_scale, avoidMenuBarConflict);
+    // Save 1-slot pre-Fit snapshot before snapping mLogicalContentW/H to mOriginalContentW/H.
+    mFitUndoMode     = curMode;
+    mFitUndoLogicalW = mLogicalContentW;
+    mFitUndoLogicalH = mLogicalContentH;
+    if (curMode == WindowMode::VR) {
+        int vrW = 0, vrH = 0;
+        GetWindowGeometryVR(vrW, vrH);
+        mFitUndoL = 0;
+        mFitUndoB = 0;
+        mFitUndoR = vrW;
+        mFitUndoT = vrH;
+    } else if (curMode == WindowMode::PoppedOut) {
+        GetWindowGeometryOS(mFitUndoL, mFitUndoT, mFitUndoR, mFitUndoB);
+    } else {
+        GetWindowGeometry(mFitUndoL, mFitUndoT, mFitUndoR, mFitUndoB);
+    }
+
+    mHasLockedContentBaseline = true;
+    mLogicalContentW = mOriginalContentW;
+    mLogicalContentH = mOriginalContentH;
+
+    int target_w = 0, target_h = 0;
+    if (!ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, mCurrentZoomScale, avoidMenuBarConflict, target_w, target_h)) {
+        return false;
+    }
+    const bool ok = ResizeAnchored(target_w, target_h, avoidMenuBarConflict, anchorOverride);
+    mHasFitUndo = ok;
+    return ok;
+}
+
+void
+ImgWindow::FinishActiveMoveDrag (bool committed)
+{
+    if (!mMoveDragActive) return;
+    mMoveDragActive = false;
+    onMoveEnd(committed);
+}
+
+void
+ImgWindow::TrackGeometryAndModeTransitions ()
+{
+    if (!mWindowID) return;
+
+    mHasLockedContentBaseline = true;
+
+    const WindowMode curMode = GetWindowModeInternal();
+    if (!mHasLastObservedMode) {
+        mHasLastObservedMode = true;
+        mLastObservedMode    = curMode;
+        SyncLastAppliedGeometry(0);
+        return;
+    }
+
+    if (curMode != mLastObservedMode) {
+        const WindowMode prevMode = mLastObservedMode;
+        mLastObservedMode = curMode;
+        ClearFitUndo();
+        FinishActiveMoveDrag(false);
+
+        // Pop-Out -> Pop-In zoom continuity: if zoomed while popped out, recompute the
+        // restored in-sim rect from mLogicalContentW/H * mCurrentZoomScale instead of
+        // letting X-Plane snap back to a stale pre-pop-out 100% boxel size.
+        if (prevMode == WindowMode::PoppedOut && curMode == WindowMode::InSim &&
+            mLogicalContentW > 0 && mLogicalContentH > 0 &&
+            std::fabs(mCurrentZoomScale - 1.0f) > 0.001f)
+        {
+            int target_w = 0, target_h = 0;
+            if (ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, mCurrentZoomScale, true, target_w, target_h)) {
+                const int live_w = mRight - mLeft;
+                const int live_h = mTop - mBottom;
+                if (std::abs(live_w - target_w) > 2 || std::abs(live_h - target_h) > 2) {
+                    ResizeAnchored(target_w, target_h, true, nullptr);
+                    return;
+                }
+            }
+        }
+
+        // Re-sync last-applied dimensions and arm 2-frame settle suppression so X-Plane's
+        // mode-switch geometry never overwrites mLogicalContentW/H.
+        SyncLastAppliedGeometry(2);
+        return;
+    }
+
+    if (mSettleFramesRemaining > 0) {
+        --mSettleFramesRemaining;
+        SyncLastAppliedGeometry(0);
+        return;
+    }
+
+    // Do not latch logical baseline mid-drag while the user is actively dragging a self-resize border.
+    if (dragWhat.isResize()) {
+        return;
+    }
+
+    if (curMode == WindowMode::PoppedOut) {
+        int ol = 0, ot = 0, or_ = 0, ob = 0;
+        GetWindowGeometryOS(ol, ot, or_, ob);
+        const int os_w = std::abs(or_ - ol);
+        const int os_h = std::abs(ot - ob);
+        const int bx_w = mRight - mLeft;
+        const int bx_h = mTop - mBottom;
+        if (os_w > 0 && os_h > 0 && bx_w > 0 && bx_h > 0) {
+            const double scaleX = static_cast<double>(os_w) / static_cast<double>(bx_w);
+            const double scaleY = static_cast<double>(os_h) / static_cast<double>(bx_h);
+            // If OS DPI scaling ratio changed (e.g. window dragged onto a Retina/4K monitor),
+            // re-sync without corrupting mLogicalContentW/H.
+            if (mLastOsScaleX > 0.0 && mLastOsScaleY > 0.0 &&
+                (std::fabs(scaleX - mLastOsScaleX) > 0.02 || std::fabs(scaleY - mLastOsScaleY) > 0.02)) {
+                SyncLastAppliedGeometry(2);
+                return;
+            }
+            if (mLastAppliedOsW > 0 && mLastAppliedOsH > 0 &&
+                (std::abs(os_w - mLastAppliedOsW) > 2 || std::abs(os_h - mLastAppliedOsH) > 2)) {
+                const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+                mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, bx_w - mChromeWidth)) / z)));
+                mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, bx_h - mChromeHeight)) / z)));
+                ClearFitUndo();
+                SyncLastAppliedGeometry(0);
+            }
+        }
+    } else if (curMode == WindowMode::InSim) {
+        const int cur_w = mRight - mLeft;
+        const int cur_h = mTop - mBottom;
+        if (cur_w > 0 && cur_h > 0 && mLastAppliedW > 0 && mLastAppliedH > 0 &&
+            (std::abs(cur_w - mLastAppliedW) > 2 || std::abs(cur_h - mLastAppliedH) > 2)) {
+            const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+            mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_w - mChromeWidth)) / z)));
+            mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_h - mChromeHeight)) / z)));
+            ClearFitUndo();
+            mLastAppliedW = cur_w;
+            mLastAppliedH = cur_h;
+        }
+    } else if (curMode == WindowMode::VR) {
+        int vrW = 0, vrH = 0;
+        GetWindowGeometryVR(vrW, vrH);
+        if (vrW > 0 && vrH > 0 && mLastAppliedW > 0 && mLastAppliedH > 0 &&
+            (std::abs(vrW - mLastAppliedW) > 2 || std::abs(vrH - mLastAppliedH) > 2)) {
+            const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+            mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, vrW - mChromeWidth)) / z)));
+            mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, vrH - mChromeHeight)) / z)));
+            ClearFitUndo();
+            mLastAppliedW = vrW;
+            mLastAppliedH = vrH;
+        }
+    }
 }
 
 void
@@ -1640,6 +2181,7 @@ ImgWindow::updateImgui()
 
     // transfer the window geometry to ImGui
     XPLMGetWindowGeometry(mWindowID, &mLeft, &mTop, &mRight, &mBottom);
+    TrackGeometryAndModeTransitions();
 
     float win_width = static_cast<float>(mRight - mLeft);
     float win_height = static_cast<float>(mTop - mBottom);
@@ -2053,6 +2595,10 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 // shall we drag the entire window?
                 if (dragWhat.wnd)
                 {
+                    if (!mMoveDragActive) {
+                        mMoveDragActive = true;
+                        onMoveStart();
+                    }
                     mLeft   += dx;                      // move the window
                     mRight  += dx;
                     mTop    += dy;
@@ -2101,12 +2647,17 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 // Update the last handled position
                 lastMouseDragX = x;
                 lastMouseDragY = y;
+                if (dragWhat.wnd && mMoveDragActive) {
+                    onMoveDrag();
+                }
             }
             break;
 
         case xplm_MouseDown:
             bHasMouseFocus = true;
 
+            // Abort any previously stranded move drag before starting a new gesture
+            FinishActiveMoveDrag(false);
             // Which part of the window would we drag, if any?
             dragWhat.clear();
             if ((button == 0 || bCanMove) &&  // left button OR right-drag (if move allowed)
@@ -2194,7 +2745,25 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             }
             if (button == 0 || !dragWhat.isResize()) {
                 lastMouseDragX = lastMouseDragY = -1;
+                const bool finishMove = dragWhat.wnd && mMoveDragActive;
                 dragWhat.clear();
+                if (finishMove) {
+                    FinishActiveMoveDrag(true);
+                }
+                if (wasResize) {
+                    const int new_w = mRight - mLeft;
+                    const int new_h = mTop - mBottom;
+                    if (new_w > 0 && new_h > 0) {
+                        const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+                        mHasLockedContentBaseline = true;
+                        mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_w - mChromeWidth)) / z)));
+                        mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_h - mChromeHeight)) / z)));
+                        ClearFitUndo();
+                        mLastAppliedW = new_w;
+                        mLastAppliedH = new_h;
+                        mSettleFramesRemaining = 2;
+                    }
+                }
             }
             break;
         }
@@ -2743,6 +3312,41 @@ ImgWindow::DeferCommand(XPLMCommandRef inCmd)
 }
 
 void
+ImgWindow::DeferPositioningMode(XPLMWindowPositioningMode inPosMode, int inMonitorIdx)
+{
+    if (!mWindowID) {
+        return;
+    }
+
+    // No-op if already in the requested positioning mode (and cancel any earlier
+    // queued mode change for this window).
+    const bool alreadyInMode =
+        (inPosMode == xplm_WindowPopOut && IsPoppedOut()) ||
+        (inPosMode == xplm_WindowVR && IsInVR()) ||
+        (inPosMode == xplm_WindowPositionFree && IsInsideSim());
+
+    for (auto it = sPendingPositioningModes.begin(); it != sPendingPositioningModes.end(); ++it) {
+        if (it->window == this) {
+            if (alreadyInMode) {
+                sPendingPositioningModes.erase(it);
+                return;
+            }
+            it->mode         = inPosMode;
+            it->monitorIndex = inMonitorIdx;
+            ScheduleDeferredFlightLoop();
+            return;
+        }
+    }
+
+    if (alreadyInMode) {
+        return;
+    }
+
+    sPendingPositioningModes.push_back(PendingPositioningMode{this, inPosMode, inMonitorIdx});
+    ScheduleDeferredFlightLoop();
+}
+
+void
 ImgWindow::SetDynamicCursorQueryCallback(DynamicCursorQueryFn fn)
 {
     sDynamicCursorQueryFn = fn;
@@ -3116,10 +3720,11 @@ ImgWindow::ClearActiveInputTextIfClickedOutside()
     return false;
 }
 
-std::queue<ImgWindow *>     ImgWindow::sPendingDestruction;
-std::queue<XPLMCommandRef>  ImgWindow::sPendingCommands;
-XPLMFlightLoopID            ImgWindow::sSelfDestructHandler = nullptr;
-ImgWindow::DynamicCursorQueryFn ImgWindow::sDynamicCursorQueryFn = nullptr;
+std::queue<ImgWindow *>                         ImgWindow::sPendingDestruction;
+std::queue<XPLMCommandRef>                      ImgWindow::sPendingCommands;
+std::vector<ImgWindow::PendingPositioningMode>  ImgWindow::sPendingPositioningModes;
+XPLMFlightLoopID                                ImgWindow::sSelfDestructHandler = nullptr;
+ImgWindow::DynamicCursorQueryFn                 ImgWindow::sDynamicCursorQueryFn = nullptr;
 
 float
 ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
@@ -3131,6 +3736,16 @@ ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
         auto *thisObj = sPendingDestruction.front();
         sPendingDestruction.pop();
         delete thisObj;
+    }
+
+    // Drain deferred positioning mode transitions (last-write-wins per window;
+    // any destroyed windows were already unregistered by ~ImgWindow() above).
+    std::vector<PendingPositioningMode> posModesToApply;
+    posModesToApply.swap(sPendingPositioningModes);
+    for (const auto& req : posModesToApply) {
+        if (req.window != nullptr && req.window->mWindowID != nullptr) {
+            XPLMSetWindowPositioningMode(req.window->mWindowID, req.mode, req.monitorIndex);
+        }
     }
 
     // Swap into a local queue before dispatching so any re-entrant DeferCommand()
@@ -3145,7 +3760,7 @@ ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
         }
     }
 
-    if (!sPendingDestruction.empty() || !sPendingCommands.empty()) {
+    if (!sPendingDestruction.empty() || !sPendingPositioningModes.empty() || !sPendingCommands.empty()) {
         return -1.0f;
     }
     return 0;
