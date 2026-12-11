@@ -30,8 +30,8 @@
 #include <cstdint>
 #include <cstring>
 
-#define DYNAXPLM_VERSION         "0.1.0"
-#define DYNAXPLM_VERSION_NUM     100
+#define DYNAXPLM_VERSION         "1.0.0"
+#define DYNAXPLM_VERSION_NUM     10000
 #define DYNAXPLM_MAX_SDK_VERSION 440
 
 namespace DynaXPLM {
