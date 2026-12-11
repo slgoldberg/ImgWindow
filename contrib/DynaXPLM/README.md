@@ -1,8 +1,14 @@
 # `DynaXPLM` -- Header-Only Runtime Linker for the X-Plane SDK
 
+> [!NOTE]
+> **Vendored Snapshot:** This folder is a clean, header-only vendored copy of [**`slgoldberg/DynaXPLM`**](https://github.com/slgoldberg/DynaXPLM) (`v0.1.0`, commit `15d94fd`, verified against official `X-Plane/xpsdk` `xpsdk_4.4.0-r2`). For upstream issues, PRs, standalone releases, ABI tests, and the Panel Graphics generator (`tools/gen_panel_graphics.py`), see the standalone [`DynaXPLM` repository](https://github.com/slgoldberg/DynaXPLM).
+
+[![CI](https://github.com/slgoldberg/DynaXPLM/actions/workflows/ci.yml/badge.svg)](https://github.com/slgoldberg/DynaXPLM/actions/workflows/ci.yml)
+[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
+
 **Copyright (c) 2026 Steven L. Goldberg (`@slgoldberg`)** -- Conceived, architected, and maintained by Steven L. Goldberg *(developed with AI pair-programming assistance from Google Gemini / Antigravity)*. Released under the **BSD 3-Clause License**.
 
-**`DynaXPLM`** is a pure header-only C++11 runtime linker for X-Plane's XPLM SDK (`XPLM 301` through `XPLM 440+`, verified against official **`XPSDK 4.4.0-r2`**) -- think **Volk / GLAD for X-Plane**.
+**`DynaXPLM`** is a pure header-only C++11 runtime linker for X-Plane's XPLM SDK (`XPLM 301` through `XPLM 440+`, verified against official **`X-Plane/xpsdk` `xpsdk_4.4.0-r2`**) -- think **Volk / GLAD for X-Plane**.
 
 It has **zero dependency on `ImgWindow` or `ImGui`** and requires **zero `.cpp` files** in your CMake, Makefile, or Xcode build.
 
@@ -49,16 +55,21 @@ Laminar never released an `XPLM310` -- `302` and `303` only added two constants 
 
 `DynaXPLM` is 100% header-only (12 `.h` files, ~135 KB total). Pick whichever style fits your repo:
 
-1. **Vendor (Recommended for most plugins):** Copy `DynaXPLM.h`, the 11 `dyna_XPLM*.h` headers, and `LICENSE` into your plugin's `third-party/DynaXPLM/` (or `contrib/DynaXPLM/`) directory and `#include "DynaXPLM/DynaXPLM.h"`. Zero submodules, zero `.cpp` files to add.
-2. **CMake `INTERFACE` target / `FetchContent` / submodule:** Point CMake at the `DynaXPLM` directory (`add_subdirectory(DynaXPLM)`) and link `target_link_libraries(your_plugin PRIVATE DynaXPLM::DynaXPLM)`.
-3. **Already using `ImgWindow v2.7+`?** `DynaXPLM` is already vendored at `ImgWindow/contrib/DynaXPLM/` -- just `#include "contrib/DynaXPLM/DynaXPLM.h"`.
+1. **Vendor (Recommended for most plugins):** Download the release zip from [GitHub Releases](https://github.com/slgoldberg/DynaXPLM/releases) -- or simply copy `DynaXPLM.h`, the 11 `dyna_XPLM*.h` headers, and `LICENSE` -- into your plugin's `third-party/DynaXPLM/` (or `contrib/DynaXPLM/`) directory and `#include "DynaXPLM.h"`. Zero submodules, zero `.cpp` files to add.
+2. **CMake `INTERFACE` target (`add_subdirectory` / `FetchContent` / submodule):**
+   ```cmake
+   add_subdirectory(third-party/DynaXPLM)
+   target_link_libraries(your_plugin PRIVATE DynaXPLM::DynaXPLM)
+   ```
+   *(Note: You do **not** need to initialize the optional `tests/xpsdk` submodule -- it is used strictly by `DynaXPLM`'s own ABI verification test suite and generator script.)*
+3. **Already using [`ImgWindow v2.7+`](https://github.com/slgoldberg/ImgWindow)?** `DynaXPLM` is already vendored at `ImgWindow/contrib/DynaXPLM/` -- just `#include "contrib/DynaXPLM/DynaXPLM.h"`.
 
 ---
 
 ## Quick Start
 
 ```cpp
-#include "contrib/DynaXPLM/DynaXPLM.h" // Umbrella (or include individual dyna_XPLM*.h headers)
+#include "DynaXPLM.h" // Umbrella (or include individual dyna_XPLM*.h headers)
 
 // 1. Cached runtime version checks & XPLM 400 DataRef inspection:
 if (dyna::Has400() && dyna::Has_XPLMCountDataRefs()) {
@@ -104,7 +115,7 @@ Include **`DynaXPLM.h`** for everything, or include only the **`dyna_<LaminarHea
 | `dyna_XPLMSound.h` | `400` | All `7` PCM bus & 3D spatial audio APIs (+ `XPLMGetFMODStudio`/`ChannelGroup` when `_FMOD_COMMON_H` is defined) |
 | `dyna_XPLMInstance.h` | `420`/`440` | `XPLMDrawInfoDouble_t`, `XPLMCoordinateSpace_t`, `XPLMCreateInstance_t`, all `4` Instance APIs |
 | `dyna_XPLMPlanes.h` | `430` | `XPLMInitResult`, `XPLMInitFlight`, `XPLMUpdateFlight` (`2` APIs) |
-| `dyna_XPLMPanelGraphics.h` | `440` | Auto-generated from official `XPSDK 4.4.0-r2` `XPLMPanelGraphics.h`: all `34` types/enums + all `83` Panel Graphics APIs (regenerate via `tools/gen_panel_graphics.py`) |
+| `dyna_XPLMPanelGraphics.h` | `440` | Auto-generated from official `X-Plane/xpsdk` `xpsdk_4.4.0-r2` `XPLMPanelGraphics.h`: all `34` types/enums + all `83` Panel Graphics APIs (regenerate via `tools/gen_panel_graphics.py`) |
 
 ### Namespace & Opt-Out Macros
 - **Short Namespace Alias:** `namespace dyna = DynaXPLM;` is provided by default. Define `DYNAXPLM_NO_SHORT_NAMESPACE` before including if your project already uses the identifier `dyna` (then use `DynaXPLM::`).
@@ -117,15 +128,17 @@ Every wrapped function `XPLMFoo` exposes three inline entry points inside `names
 - `dyna::XPLMFoo(...)` -- safe wrapper calling through the cached pointer (no-op / safe sentinel return if unavailable).
 
 ### Important Usage Notes & Requirements
-- **Language & Baseline Floor:** Header-only **C++11+** (not plain C); assumes a baseline floor of `XPLM300` (X-Plane 11.10+) and dynamically links all `161` official APIs introduced in `XPLM 301` through `XPLM 440` (`DYNAXPLM_MAX_SDK_VERSION == 440`, verified against official **`XPSDK 4.4.0-r2`**).
+- **Language & Baseline Floor:** Header-only **C++11+** (not plain C); assumes a baseline floor of `XPLM300` (X-Plane 11.10+) and dynamically links all `161` official APIs introduced in `XPLM 301` through `XPLM 440` (`DYNAXPLM_MAX_SDK_VERSION == 440`, verified against official **`X-Plane/xpsdk` `xpsdk_4.4.0-r2`**).
 - **Lifecycle Rule:** Do not call `dyna::...` inside a C++ global static constructor before `XPluginStart()` -- XPLM symbol resolution and `XPLMGetVersions()` are only valid once X-Plane enters `XPluginStart()`.
-- **Pure XPLM (Zero OS Dependencies):** Functions like `dyna::XPLMGetModifierKeys()` resolve the pure `XPLM 440` symbol without pulling in platform OS libraries (unlike `ImgWindow::GetModifierKeys()`, which adds macOS/Windows XP11 fallbacks).
+- **Pure XPLM (Zero OS Dependencies):** Functions like `dyna::XPLMGetModifierKeys()` resolve the pure `XPLM 440` symbol without pulling in platform OS libraries.
 - **Note on `XPLMCustomizeAvionics_t`:** Unlike `XPLMWeatherInfo_t`, `XPLMCreateWindow_t`, and `XPLMCreateAvionics_t` (which are strictly append-only across tiers), Laminar inserted 9 callbacks *before* `refcon` in `XPLMCustomizeAvionics_t` in `XPLM 410`. Use `XPLMCustomizeAvionics_t_400` when `!dyna::Has410()` and `XPLMCustomizeAvionics_t_410` / `_440` when `dyna::Has410()`.
 
 ---
 
-## Verification & Tests (`tests/test_dyna_xplm.cpp`)
-Verified warning-clean under strict Clang (`-std=c++11` and `-std=c++17`, `-Wall -Wextra -Wpedantic -Wshadow -Wunused-parameter -Wsign-conversion -Wfloat-equal -Werror`) with:
-- **22 compile-time `static_assert(sizeof/offsetof)` ABI parity proofs** against official **`XPSDK 4.4.0-r2`** across 5 SDK/macro matrices (XP11 `SDK 3.x`, `r2 XPLM301`, `FlyWithLua` `-DXPLM200..400`, `ABC` `-DXPLM200..430` + `using namespace std;` + Windows `min`/`max`, and full `-DXPLM200..440` + pre-included headers).
-- **`nm -u` zero-`dlopen` link proof** (only XP 10 baseline symbols `_XPLMFindSymbol`, `_XPLMGetVersions`, `_XPLMFindDataRef`, `_XPLMGetDatai` ever appear in `.o` files).
-- **Mock-runtime executable unit tests** verifying simulated hosts across `301` (XP 11), `400` (XP 12.0), `420` (XP 12.1.4), `440b2` (`internal=124412`, `HasSafePanelGraphics() == false`), and `440-r2` (`internal=124415`, `HasSafePanelGraphics() == true`).
+## Verification & CI (`tests/test_dyna_xplm.cpp`)
+
+The repository pins official [`X-Plane/xpsdk`](https://github.com/X-Plane/xpsdk) at `tests/xpsdk` (`xpsdk_4.4.0-r2`) purely for ABI provenance, regeneration (`tools/gen_panel_graphics.py`), and GitHub Actions CI across **Linux (GCC & Clang)**, **macOS (Clang)**, and **Windows (MSVC & MinGW-w64)**:
+- **22 compile-time `static_assert(sizeof/offsetof)` ABI parity proofs** across 5 SDK/macro matrices (`XPLM301` C++11, `-DXPLM200..400`, `-DXPLM200..430` + `using namespace std;` + Windows `min`/`max`, and full `-DXPLM200..440` + pre-included official headers).
+- **`nm -u` zero-`dlopen` link proof** verifying only XP 10 baseline symbols (`XPLMFindSymbol`, `XPLMGetVersions`, `XPLMFindDataRef`, `XPLMGetDatai`) appear as external imports.
+- **Mock-runtime executable unit tests** simulating hosts across `301` (XP 11), `400` (XP 12.0), `420` (XP 12.1.4), `440b2` (`internal=124412`, `HasSafePanelGraphics() == false`), and `440-r2` (`internal=124415`, `HasSafePanelGraphics() == true`).
+- **CMake `INTERFACE` target smoke test** verifying `add_subdirectory()` + `DynaXPLM::DynaXPLM`.
