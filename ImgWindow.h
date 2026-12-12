@@ -281,6 +281,17 @@ public:
     /** Set resize limits. If set this way then the window object knows. */
     void SetWindowResizingLimits (int minW, int minH, int maxW, int maxH);
 
+    /** Gets the current resize limits tracked by ImgWindow. */
+    void GetWindowResizingLimits (int& minW, int& minH, int& maxW, int& maxH) const {
+        minW = minWidth; minH = minHeight; maxW = maxWidth; maxH = maxHeight;
+    }
+
+    /** Returns true if this window's decoration supports user border resizing
+     *  (either SelfDecoratedResizable or native RoundRectangle). */
+    bool IsResizableDecoration () const {
+        return bHandleWndResize || HasSystemDecoration();
+    }
+
     /** Sets the resting anchor pivot kept stationary by ResizeAnchored(),
      *  ScaleWindowGeometry(), ResizeToScale(), and FitToBaselineOrUndo().
      *  Values are clamped to [0.0f, 1.0f]. Defaults to WindowAnchor::TopLeft(). */
@@ -413,6 +424,14 @@ public:
     */
     bool GetVisible() const;
     
+    /** Enables/disables ImGui handling of all mouse cursors inside window. */
+    inline void SetImgCursorHandling (bool inIsEnabled)
+    { bUseImgCursors = inIsEnabled; }
+
+    /** Returns whether ImGui handling of mouse cursors is enabled for this window. */
+    inline bool GetImgCursorHandling () const
+    { return bUseImgCursors; }
+
     /** Is Window popped out */
     bool IsPoppedOut () const { return XPLMWindowIsPoppedOut(mWindowID) != 0; }
 
@@ -835,14 +854,6 @@ protected:
     
     /** Returns X-Plane's internal Window id */
     XPLMWindowID GetWindowId () const { return mWindowID; }
-
-    /** Enables/disables ImGui handling of all mouse cursors inside window. */
-    inline void SetImgCursorHandling (bool inIsEnabled)
-    { bUseImgCursors = inIsEnabled; }
-
-    /** Returns whether ImGui handling of mouse cursors is enabled for this window. */
-    inline bool GetImgCursorHandling () const
-    { return bUseImgCursors; }
 
 private:
     std::shared_ptr<ImgFontAtlas> mFontAtlas;

@@ -676,6 +676,7 @@ private:
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
+        self->SetCurrentZoomScale(newZoom);
         if (self->mScaleWindowOnZoom && std::fabs(newZoom - oldZoom) > 0.001f) {
             self->ScaleWindowGeometry(oldZoom, newZoom);
         }
@@ -686,7 +687,8 @@ private:
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
-        self->ResizeToScale(currentZoom);
+        self->SetCurrentZoomScale(currentZoom);
+        self->FitToBaselineOrUndo();
     }
 
     static void cbCursorToggled(bool cursorsEnabled, void* userData)
