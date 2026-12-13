@@ -60,6 +60,8 @@ jobs:
           rm -rf xpsdk xpsdk-master
           if [ "${{ runner.os }}" = "macOS" ]; then
             ditto -x -k XPSDK.zip .
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            powershell -NoProfile -Command "Expand-Archive -Force -Path 'XPSDK.zip' -DestinationPath '.'"
           else
             unzip -o XPSDK.zip
           fi
