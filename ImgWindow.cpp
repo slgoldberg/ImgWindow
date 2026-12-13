@@ -1538,8 +1538,8 @@ ImgWindow::ResizeAnchored (int new_w, int new_h,
 }
 
 bool
-ImgWindow::ComputeUniformScaledSize (int logicalW, int logicalH, float targetScale,
-                                     bool avoidMenuBarConflict, int& outW, int& outH) const
+ImgWindow::ComputeScaledWindowSize (int logicalW, int logicalH, float targetScale,
+                                    bool avoidMenuBarConflict, int& outW, int& outH) const
 {
     if (logicalW <= 0 || logicalH <= 0 || targetScale <= 0.001f || !mWindowID)
         return false;
@@ -1582,7 +1582,25 @@ ImgWindow::ComputeUniformScaledSize (int logicalW, int logicalH, float targetSca
         if (availH > 0) ceilH = (std::min)(ceilH, availH);
     }
 
-    // Content-budget upper-bound uniform proportional clamping:
+    // Resizable windows clamp each axis independently against its own monitor/max ceiling so
+    // hitting vertical height on tall scrollable windows (DocViewer, Console, Macros Browser)
+    // still lets width expand cleanly up to ceilW (and vice versa). Because mLogicalContentW/H
+    // stay untouched, zooming back down restores the exact aspect ratio with zero drift.
+    // Non-resizable / fixed-size windows retain content-budget uniform proportional clamping
+    // so hitting one monitor edge preserves their exact W:H aspect ratio.
+    const bool isFixedSize = (maxWidth < INT_MAX && minWidth == maxWidth) &&
+                             (maxHeight < INT_MAX && minHeight == maxHeight);
+    if (IsResizableDecoration() && !isFixedSize) {
+        int desiredW = mChromeWidth  + (std::max)(1, static_cast<int>(std::round(static_cast<float>(logicalW) * targetScale)));
+        int desiredH = mChromeHeight + (std::max)(1, static_cast<int>(std::round(static_cast<float>(logicalH) * targetScale)));
+        if (ceilW < INT_MAX && desiredW > ceilW) desiredW = ceilW;
+        if (ceilH < INT_MAX && desiredH > ceilH) desiredH = ceilH;
+        outW = (std::max)(1, desiredW);
+        outH = (std::max)(1, desiredH);
+        return true;
+    }
+
+    // Content-budget upper-bound uniform proportional clamping (non-resizable / fixed-size):
     // Subtract fixed 1.0x chrome from upper ceiling FIRST, then cap eff_scale uniformly
     // across both axes so hitting a monitor edge or maxWidth/maxHeight preserves exact W:H.
     // Lower bounds (minWidth/minHeight) are NOT coupled across axes (handled per-axis in ResizeAnchored).
@@ -1643,7 +1661,7 @@ ImgWindow::ScaleWindowGeometry (float from_scale, float to_scale,
     ClearFitUndo();
 
     int target_w = 0, target_h = 0;
-    if (!ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, to_scale, avoidMenuBarConflict, target_w, target_h))
+    if (!ComputeScaledWindowSize(mLogicalContentW, mLogicalContentH, to_scale, avoidMenuBarConflict, target_w, target_h))
         return false;
 
     return ResizeAnchored(target_w, target_h, avoidMenuBarConflict, anchorOverride);
@@ -1664,7 +1682,7 @@ ImgWindow::ResizeToScale (float target_scale, float baseline_scale,
         ClearFitUndo();
 
         int target_w = 0, target_h = 0;
-        if (!ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, effective_scale, avoidMenuBarConflict, target_w, target_h))
+        if (!ComputeScaledWindowSize(mLogicalContentW, mLogicalContentH, effective_scale, avoidMenuBarConflict, target_w, target_h))
             return false;
 
         return ResizeAnchored(target_w, target_h, avoidMenuBarConflict, anchorOverride);
@@ -1751,7 +1769,7 @@ ImgWindow::FitToBaselineOrUndo (bool avoidMenuBarConflict,
     mLogicalContentH = mOriginalContentH;
 
     int target_w = 0, target_h = 0;
-    if (!ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, mCurrentZoomScale, avoidMenuBarConflict, target_w, target_h)) {
+    if (!ComputeScaledWindowSize(mLogicalContentW, mLogicalContentH, mCurrentZoomScale, avoidMenuBarConflict, target_w, target_h)) {
         return false;
     }
     const bool ok = ResizeAnchored(target_w, target_h, avoidMenuBarConflict, anchorOverride);
@@ -1796,7 +1814,7 @@ ImgWindow::TrackGeometryAndModeTransitions ()
             std::fabs(mCurrentZoomScale - 1.0f) > 0.001f)
         {
             int target_w = 0, target_h = 0;
-            if (ComputeUniformScaledSize(mLogicalContentW, mLogicalContentH, mCurrentZoomScale, true, target_w, target_h)) {
+            if (ComputeScaledWindowSize(mLogicalContentW, mLogicalContentH, mCurrentZoomScale, true, target_w, target_h)) {
                 const int live_w = mRight - mLeft;
                 const int live_h = mTop - mBottom;
                 if (std::abs(live_w - target_w) > 2 || std::abs(live_h - target_h) > 2) {
@@ -1840,38 +1858,59 @@ ImgWindow::TrackGeometryAndModeTransitions ()
                 SyncLastAppliedGeometry(2);
                 return;
             }
-            if (mLastAppliedOsW > 0 && mLastAppliedOsH > 0 &&
-                (std::abs(os_w - mLastAppliedOsW) > 2 || std::abs(os_h - mLastAppliedOsH) > 2)) {
-                const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
-                mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, bx_w - mChromeWidth)) / z)));
-                mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, bx_h - mChromeHeight)) / z)));
-                ClearFitUndo();
-                SyncLastAppliedGeometry(0);
+            if (mLastAppliedOsW > 0 && mLastAppliedOsH > 0) {
+                const bool wChanged = std::abs(os_w - mLastAppliedOsW) > 2;
+                const bool hChanged = std::abs(os_h - mLastAppliedOsH) > 2;
+                if (wChanged || hChanged) {
+                    const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+                    if (wChanged) {
+                        mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, bx_w - mChromeWidth)) / z)));
+                    }
+                    if (hChanged) {
+                        mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, bx_h - mChromeHeight)) / z)));
+                    }
+                    ClearFitUndo();
+                    SyncLastAppliedGeometry(0);
+                }
             }
         }
     } else if (curMode == WindowMode::InSim) {
         const int cur_w = mRight - mLeft;
         const int cur_h = mTop - mBottom;
-        if (cur_w > 0 && cur_h > 0 && mLastAppliedW > 0 && mLastAppliedH > 0 &&
-            (std::abs(cur_w - mLastAppliedW) > 2 || std::abs(cur_h - mLastAppliedH) > 2)) {
-            const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
-            mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_w - mChromeWidth)) / z)));
-            mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_h - mChromeHeight)) / z)));
-            ClearFitUndo();
-            mLastAppliedW = cur_w;
-            mLastAppliedH = cur_h;
+        if (cur_w > 0 && cur_h > 0 && mLastAppliedW > 0 && mLastAppliedH > 0) {
+            const bool wChanged = std::abs(cur_w - mLastAppliedW) > 2;
+            const bool hChanged = std::abs(cur_h - mLastAppliedH) > 2;
+            if (wChanged || hChanged) {
+                const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+                if (wChanged) {
+                    mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_w - mChromeWidth)) / z)));
+                }
+                if (hChanged) {
+                    mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, cur_h - mChromeHeight)) / z)));
+                }
+                ClearFitUndo();
+                mLastAppliedW = cur_w;
+                mLastAppliedH = cur_h;
+            }
         }
     } else if (curMode == WindowMode::VR) {
         int vrW = 0, vrH = 0;
         GetWindowGeometryVR(vrW, vrH);
-        if (vrW > 0 && vrH > 0 && mLastAppliedW > 0 && mLastAppliedH > 0 &&
-            (std::abs(vrW - mLastAppliedW) > 2 || std::abs(vrH - mLastAppliedH) > 2)) {
-            const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
-            mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, vrW - mChromeWidth)) / z)));
-            mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, vrH - mChromeHeight)) / z)));
-            ClearFitUndo();
-            mLastAppliedW = vrW;
-            mLastAppliedH = vrH;
+        if (vrW > 0 && vrH > 0 && mLastAppliedW > 0 && mLastAppliedH > 0) {
+            const bool wChanged = std::abs(vrW - mLastAppliedW) > 2;
+            const bool hChanged = std::abs(vrH - mLastAppliedH) > 2;
+            if (wChanged || hChanged) {
+                const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
+                if (wChanged) {
+                    mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, vrW - mChromeWidth)) / z)));
+                }
+                if (hChanged) {
+                    mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, vrH - mChromeHeight)) / z)));
+                }
+                ClearFitUndo();
+                mLastAppliedW = vrW;
+                mLastAppliedH = vrH;
+            }
         }
     }
 }
@@ -2746,6 +2785,8 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             if (button == 0 || !dragWhat.isResize()) {
                 lastMouseDragX = lastMouseDragY = -1;
                 const bool finishMove = dragWhat.wnd && mMoveDragActive;
+                const bool resizedW   = dragWhat.left || dragWhat.right;
+                const bool resizedH   = dragWhat.top  || dragWhat.bottom;
                 dragWhat.clear();
                 if (finishMove) {
                     FinishActiveMoveDrag(true);
@@ -2756,8 +2797,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                     if (new_w > 0 && new_h > 0) {
                         const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
                         mHasLockedContentBaseline = true;
-                        mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_w - mChromeWidth)) / z)));
-                        mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_h - mChromeHeight)) / z)));
+                        if (resizedW) {
+                            mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_w - mChromeWidth)) / z)));
+                        }
+                        if (resizedH) {
+                            mLogicalContentH = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_h - mChromeHeight)) / z)));
+                        }
                         ClearFitUndo();
                         mLastAppliedW = new_w;
                         mLastAppliedH = new_h;

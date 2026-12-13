@@ -361,16 +361,19 @@ public:
                          const WindowAnchor* anchorOverride = nullptr);
 
     /** Proportionally scales window dimensions from from_scale to to_scale around the active
-     *  anchor (or anchorOverride) using the two-baseline model with content-budget upper-bound
-     *  uniform proportional clamping (eliminating cumulative rounding and edge-clamp drift).
+     *  anchor (or anchorOverride) using the two-baseline model (eliminating cumulative rounding
+     *  and edge-clamp drift). Resizable windows clamp each axis independently against its own
+     *  monitor/max ceiling so hitting vertical height still allows width to expand cleanly (and
+     *  vice versa); non-resizable/fixed-size windows retain uniform proportional clamping.
      *  Mode-aware: handles in-sim 2D, OS popped-out, and VR windows seamlessly. */
     bool ScaleWindowGeometry (float from_scale, float to_scale,
                               bool avoidMenuBarConflict = true,
                               const WindowAnchor* anchorOverride = nullptr);
 
     /** Resizes window proportionally to target_scale based on the logical 1.0x baseline
-     *  (scaled relative to baseline_scale if != 1.0f) around the active anchor (or anchorOverride),
-     *  with content-budget upper-bound uniform proportional clamping. */
+     *  (scaled relative to baseline_scale if != 1.0f) around the active anchor (or anchorOverride).
+     *  Resizable windows clamp each axis independently against its own monitor/max ceiling;
+     *  non-resizable/fixed-size windows retain uniform proportional clamping. */
     bool ResizeToScale (float target_scale, float baseline_scale = 1.0f,
                         bool avoidMenuBarConflict = true,
                         const WindowAnchor* anchorOverride = nullptr);
@@ -1020,11 +1023,11 @@ private:
     /** True once an in-sim move drag (dragWhat.wnd) has emitted onMoveStart() */
     bool       mMoveDragActive  = false;
 
-    /** Internal helpers for two-baseline uniform clamping & mode/resize tracking */
+    /** Internal helpers for two-baseline scaled sizing & mode/resize tracking */
     WindowMode GetWindowModeInternal() const;
     void SyncLastAppliedGeometry(int settleFrames = 0);
-    bool ComputeUniformScaledSize(int logicalW, int logicalH, float targetScale,
-                                  bool avoidMenuBarConflict, int& outW, int& outH) const;
+    bool ComputeScaledWindowSize(int logicalW, int logicalH, float targetScale,
+                                 bool avoidMenuBarConflict, int& outW, int& outH) const;
     void TrackGeometryAndModeTransitions();
     void FinishActiveMoveDrag(bool committed);
 
