@@ -88,7 +88,9 @@ public:
             style.WindowPadding    = ImVec2(0.0f, 0.0f);
             style.WindowBorderSize = 0.0f;
             style.WindowRounding   = 0.0f;
-            style.Colors[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+            // Preserve WindowBg RGB so OverlayCanvas theme luminance detection
+            // (dark vs. Paper Light) stays accurate while the host stays transparent.
+            style.Colors[ImGuiCol_WindowBg].w = 0.0f;
         }
     }
 
@@ -183,7 +185,9 @@ public:
             style.WindowPadding    = ImVec2(0.0f, 0.0f);
             style.WindowBorderSize = 0.0f;
             style.WindowRounding   = 0.0f;
-            style.Colors[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+            // Preserve WindowBg RGB so OverlayCanvas theme luminance detection
+            // (dark vs. Paper Light) stays accurate while the host stays transparent.
+            style.Colors[ImGuiCol_WindowBg].w = 0.0f;
         }
         ImGui::SetCurrentContext(prevCtx);
     }
