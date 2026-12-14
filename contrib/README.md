@@ -7,6 +7,7 @@ Welcome to the `contrib/` directory of **ImgWindow**.
 * **`contrib.h` (Community Umbrella Header):** Pulls in all bundled packages inside `contrib/` (via `contrib/includes.h`).
 * **`contrib/ImGee/` (Inaugural Flagship Toolkit, via `contrib/imgee.h`):** Houses **[ImGee](https://github.com/slgoldberg/ImGee)** (`v1.7.0` staging, [`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee) -- live visual catalog at [slgoldberg.github.io/ImGee](https://slgoldberg.github.io/ImGee/) & live browser playground at [slgoldberg.github.io/ImGee/playground](https://slgoldberg.github.io/ImGee/playground/)), a 100% generic, standalone ImGui UI toolkit bundled here as a git submodule for `ImgWindow` users out of the box.
 * **`contrib/ImgWindowChrome.h` (Layer-3 Unified Window Chrome Glue):** Opt-in header connecting Layer 1 (`ImgWindow` anchoring, two-baseline scaling, `[Fit]`/Undo, `DeferPositioningMode`, drag state) with Layer 2 (`ImGee::WindowChrome` Level-1 Panel & Level-2 `[⚙]` Configurator) -- usable both via composition (`ImgWindowChrome::MakeHost` / `ApplyActions`) and via turnkey inheritance (`class MyPanel : public ImgChromeWindow`).
+* **`contrib/ImgOverlayWindow.h` (Layer-3 Passive 2D HUD Overlay Host):** Opt-in zero-chrome `xplm_WindowLayerFlightOverlay` subclass hosting a per-plugin `ImGee::OverlayCanvas` (callout bubbles, HUD labels, rounded glass pills) with automatic monitor-resize sync, VR-safe `SetVisible()`, `0`-draw-call idle skip, off-frame-safe `MeasureBubble()`, and `XPLMGetScreenSize()` pixel <-> boxel conversion across 100%/150%/200% UI scaling.
 * **`contrib/ImgDocWindow.h` (Turnkey In-Simulator Markdown Manual Window):** Single-include `ImgWindow` subclass hosting `ImGee::DocumentViewer` with TOC jumper, live `Ctrl+F` search, companion PDF button, zoom/theme persistence hooks, and automatic disk mtime hot-reloading.
 * **`contrib/DynaXPLM/` (Header-Only Runtime Linker for the X-Plane SDK, via `contrib/DynaXPLM/DynaXPLM.h`):** Clean vendored snapshot of standalone [`slgoldberg/DynaXPLM`](https://github.com/slgoldberg/DynaXPLM) (`v1.0.0`, `161` APIs across `XPLM 301`-`440`, verified against official `X-Plane/xpsdk` `xpsdk_4.4.0-r2`) -- pure header-only C++11 with zero `ImgWindow`/ImGui dependency, `dyna::XPLM...(...)` short namespace, lazy `XPLMFindSymbol()` caching, and version-adaptive `Init*()` helpers (`XPLMWeatherInfo_t`, `XPLMCreateWindow_t`, `XPLMCustomizeAvionics_t`, `XPLMCreateAvionics_t`) so plugins stay backward-compatible with XP11 / older XP12 without defining `-DXPLM440`. See [contrib/DynaXPLM/README.md](DynaXPLM/README.md).
 * **Future Community Packages (`contrib/<PackageName>/`):** Third-party developers are welcome to submit independent packages under `contrib/` without coupling them to `ImgWindow` core or `ImGee`.
@@ -97,8 +98,10 @@ ImgWindow/
     ├── imgee.h                            # Convenience forwarder strictly for ImGee (-> ImGee/imgee.h)
     ├── imgee_demo.h                       # Opt-in 8-tab interactive showcase forwarder (-> ImGee/imgee_demo.h)
     ├── ImgDocWindow.h                     # Optional turnkey X-Plane manual window subclassing ImgWindow
+    ├── ImgOverlayWindow.h                 # Optional Layer-3 passive 2D FlightOverlay HUD host (OverlayCanvas)
+    ├── ImgWindowChrome.h                  # Optional Layer-3 WindowChrome glue & ImgChromeWindow base class
     │
-    ├── ImGee/                             # Package 1: ImGee Modern Ergonomic UI Toolkit (v1.6.0)
+    ├── ImGee/                             # Package 1: ImGee Modern Ergonomic UI Toolkit (v1.7.0)
     │   ├── imgee.h                        # Canonical ImGee master header & IMGEE_* switches
     │   ├── imgee_demo.h                   # Opt-in 8-tab interactive showcase (ShowImGeeDemoWindow/Content)
     │   ├── imgee-global.h                 # Opt-in global namespace aliases
