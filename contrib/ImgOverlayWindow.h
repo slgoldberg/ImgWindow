@@ -192,9 +192,48 @@ public:
         ImGui::SetCurrentContext(prevCtx);
     }
 
+    /** Controls whether top-clamped overlay items automatically clear X-Plane's
+     *  auto-hide top menu bar while the cursor hovers the top reveal strip of
+     *  the Main Monitor (default: true). Reclaims full top real estate as soon
+     *  as the cursor leaves or moves to a secondary monitor. */
+    void SetAvoidMenuBarOnHover(bool enable) {
+        mAvoidMenuBarOnHover = enable;
+        if (!mAvoidMenuBarOnHover) {
+            mCanvas.SetTopClampMargin(0.0f);
+        }
+    }
+    bool GetAvoidMenuBarOnHover() const { return mAvoidMenuBarOnHover; }
+
+    /** Dynamically adjusts the canvas top clamp margin when the cursor hovers
+     *  over X-Plane's Main Monitor top menu-bar reveal strip (both fullscreen
+     *  and windowed modes; never triggers on secondary monitors). */
+    void UpdateDynamicTopMenuBarMargin() {
+        if (!mAvoidMenuBarOnHover || IsInVR()) {
+            mCanvas.SetTopClampMargin(0.0f);
+            return;
+        }
+        int monL = 0, monT = 0, monR = 0, monB = 0;
+        ImgWindow::GetMainMonitorBoundsGlobal(&monL, &monT, &monR, &monB);
+        if (monR <= monL || monT <= monB) {
+            mCanvas.SetTopClampMargin(0.0f);
+            return;
+        }
+        const int barH = ImgWindow::GetTopMenuBarMargin();
+        if (barH <= 0) {
+            mCanvas.SetTopClampMargin(0.0f);
+            return;
+        }
+        int mx = 0, my = 0;
+        XPLMGetMouseLocationGlobal(&mx, &my);
+        const bool overMainTopBar = (mx >= monL && mx <= monR) &&
+                                    (my <= monT && my >= monT - barH);
+        mCanvas.SetTopClampMargin(overMainTopBar ? (static_cast<float>(barH) + 4.0f) : 0.0f);
+    }
+
     // --- Double-Buffered Immediate Frame API ---
     void BeginImmediateFrame() {
         SyncMonitorBounds();
+        UpdateDynamicTopMenuBarMargin();
         mCanvas.BeginImmediateFrame();
     }
     void AddBubble(const ImGui::OverlayBubbleItem& item) { mCanvas.AddBubble(item); }
@@ -262,17 +301,18 @@ public:
         mCanvas.AddBubble(item);
 
         if (outTopScreenPx || outRightScreenPx) {
-            // Mirror RenderBubble's TopLeft-converted clamping so returned stack coords
-            // reflect the bubble's real rendered top and right edges.
+            // Mirror RenderBubble's TopLeft-converted clamping (including any active
+            // dynamic top menu-bar margin) so returned stack coords match rendered bounds.
             float localLeft = item.x;
             float localTop  = (canvasBox.y - item.y) - m.total_height;
             if (item.clamp_to_canvas) {
-                const float mx = (std::min)(ImGui::OverlayCanvasDetail::kClampMargin, canvasBox.x * 0.25f);
-                const float my = (std::min)(ImGui::OverlayCanvasDetail::kClampMargin, canvasBox.y * 0.25f);
+                const float mx    = (std::min)(ImGui::OverlayCanvasDetail::kClampMargin, canvasBox.x * 0.25f);
+                const float topMy = (std::min)(mCanvas.GetTopClampMargin(), canvasBox.y * 0.25f);
+                const float botMy = (std::min)(ImGui::OverlayCanvasDetail::kClampMargin, canvasBox.y * 0.25f);
                 const float maxLeft = (std::max)(mx, canvasBox.x - mx - m.width);
-                const float maxTop  = (std::max)(my, canvasBox.y - my - m.total_height);
+                const float maxTop  = (std::max)(topMy, canvasBox.y - botMy - m.total_height);
                 localLeft = ImGui::OverlayCanvasDetail::ClampFloat(localLeft, mx, maxLeft);
-                localTop  = ImGui::OverlayCanvasDetail::ClampFloat(localTop,  my, maxTop);
+                localTop  = ImGui::OverlayCanvasDetail::ClampFloat(localTop,  topMy, maxTop);
             }
             const float boxRight = localLeft + m.width;
             const float boxTopBL = canvasBox.y - localTop; // BottomLeft +Y up top edge
@@ -307,6 +347,7 @@ protected:
             return;
         }
         SyncMonitorBounds();
+        UpdateDynamicTopMenuBarMargin();
         const double now = ResolveXplmTime(-1.0);
         if (mCanvas.IsEmpty(now)) {
             return; // 0 vertices / 0 Panel Graphics draw calls when idle!
@@ -346,6 +387,7 @@ private:
     ImGui::OverlayCanvas mCanvas;
     ImGuiContext*        mOverlayImGuiContext = nullptr;
     bool                 mSpanAllMonitors     = false;
+    bool                 mAvoidMenuBarOnHover = true;
     int                  mLastL               = 0;
     int                  mLastT               = 0;
     int                  mLastR               = 0;
