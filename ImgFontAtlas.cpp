@@ -312,6 +312,15 @@ ImFont* ImgFontAtlas::MergeFontAwesome(ImFont* base_font,
         font_size = (std::max)(8.0f, base_sz + size_offset);
     }
 
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19200)
+    // ImGui v1.92+ asserts if MergeMode passes an explicit SizePixels > 0 when
+    // the destination font was added with an implicit reference size (e.g.
+    // AddFontDefault() / AddFontDefaultVector() without an explicit SizePixels).
+    if (base_font && (base_font->Flags & ImFontFlags_ImplicitRefSize)) {
+        font_size = 0.0f;
+    }
+#endif
+
     ImFontConfig config;
     config.MergeMode = true;
     config.PixelSnapH = true;
