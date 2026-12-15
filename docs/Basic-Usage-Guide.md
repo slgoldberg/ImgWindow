@@ -240,6 +240,13 @@ Inside `buildInterface()`, your code is running mid-frame inside ImGui and X-Pla
 
 &rarr;&nbsp;_Note: don't confuse `ImgWindow::SafeDelete()` with `ImgWindow::DeleteTexture()` -- they serve completely different purposes!_
 
+### 3.7 Anchored Geometry, Two-Baseline Zoom, Drag Hooks & Deferred Pop-Out (`v2.7.0+`)
+* **Anchor-Preserving Programmatic Resizing (`WindowAnchor`, `SetWindowAnchor()`, `ResizeAnchored()`):** Pin any of 9 named shorthands (`WindowAnchor::TopLeft()`, `TopCenter()`, `TopRight()`, `MiddleLeft()`, `Center()`, `MiddleRight()`, `BottomLeft()`, `BottomCenter()`, `BottomRight()`) or an arbitrary normalized `(x, y)` pivot in `[0..1]`. `ResizeAnchored()` works seamlessly across In-Sim 2D (`+Y` up), Popped-Out OS (handling macOS `+Y` up vs. Windows/Linux `+Y` down automatically), and VR, without mutating content baselines (safe for shrink-wrapping widgets).
+* **Zero-Drift Two-Baseline Scaling & `[Fit]`/Undo:** `ScaleWindowGeometry()` and `ResizeToScale()` track an immutable authoritative 1.0x baseline (`mOriginalContentW/H`) alongside the user's logical 1.0x baseline (`mLogicalContentW/H`). Resizable windows clamp width and height independently against monitor ceilings so tall scrollable panels keep expanding horizontally when height tops out (while non-resizable fixed-size windows retain uniform aspect clamping), manual border drags update only the changed axis's baseline, and `FitToBaselineOrUndo()` provides 1-click baseline restore + Undo.
+* **Crash-Safe Deferred Pop-Out / Pop-In (`DeferPositioningMode()`):** Calling `XPLMSetWindowPositioningMode()` directly inside `buildInterface()` can crash X-Plane. Use `DeferPositioningMode(xplm_WindowPopOut)` / `DeferPositioningMode(xplm_WindowPositionFree)` instead -- last-write-wins per window, dispatched on the `BeforeFlightModel` flight loop, and automatically unregistered in `~ImgWindow()`.
+* **Move-Drag Hooks & Monitor Queries:** Override `onMoveStart()` / `onMoveDrag()` / `onMoveEnd(bool committed)` (or query `IsBeingDragged()`), and inspect monitor placement cleanly across negative multi-monitor coordinates via `GetMonitorBoundsForWindow()` and `GetAnchorMonitorFraction()`.
+* **Opt-In Layer-3 Helpers (`contrib/`):** Include `contrib/ImgWindowChrome.h` for unified `ImGee::WindowChrome` glue / `ImgChromeWindow`, or `contrib/ImgOverlayWindow.h` for a passive, VR-safe, zero-chrome 2D `xplm_WindowLayerFlightOverlay` HUD canvas (`ImGee::OverlayCanvas`).
+
 ---
 
 ## 4. Modern UI, Image Services & Optional ImGee Enhancements (`v2.3+`)

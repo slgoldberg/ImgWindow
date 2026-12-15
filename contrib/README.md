@@ -5,7 +5,7 @@ Welcome to the `contrib/` directory of **ImgWindow**.
 `ImgWindow/contrib/` is `ImgWindow`'s general **community third-party container** -- an open home for optional, community-contributed libraries, packages, and add-ons that work alongside `ImgWindow`, enhance ImGui development, or both.
 
 * **`contrib.h` (Community Umbrella Header):** Pulls in all bundled packages inside `contrib/` (via `contrib/includes.h`).
-* **`contrib/ImGee/` (Inaugural Flagship Toolkit, via `contrib/imgee.h`):** Houses **[ImGee](https://github.com/slgoldberg/ImGee)** (`v1.7.0` staging, [`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee) -- live visual catalog at [slgoldberg.github.io/ImGee](https://slgoldberg.github.io/ImGee/) & live browser playground at [slgoldberg.github.io/ImGee/playground](https://slgoldberg.github.io/ImGee/playground/)), a 100% generic, standalone ImGui UI toolkit bundled here as a git submodule for `ImgWindow` users out of the box.
+* **`contrib/ImGee/` (Inaugural Flagship Toolkit, via `contrib/imgee.h`):** Houses **[ImGee](https://github.com/slgoldberg/ImGee)** (`v1.7.0`, [`slgoldberg/ImGee`](https://github.com/slgoldberg/ImGee) -- live visual catalog at [slgoldberg.github.io/ImGee](https://slgoldberg.github.io/ImGee/) & live browser playground at [slgoldberg.github.io/ImGee/playground](https://slgoldberg.github.io/ImGee/playground/)), a 100% generic, standalone ImGui UI toolkit bundled here as a git submodule for `ImgWindow` users out of the box.
 * **`contrib/ImgWindowChrome.h` (Layer-3 Unified Window Chrome Glue):** Opt-in header connecting Layer 1 (`ImgWindow` anchoring, two-baseline scaling, `[Fit]`/Undo, `DeferPositioningMode`, drag state) with Layer 2 (`ImGee::WindowChrome` Level-1 Panel & Level-2 `[⚙]` Configurator) -- usable both via composition (`ImgWindowChrome::MakeHost` / `ApplyActions`) and via turnkey inheritance (`class MyPanel : public ImgChromeWindow`).
 * **`contrib/ImgOverlayWindow.h` (Layer-3 Passive 2D HUD Overlay Host):** Opt-in zero-chrome `xplm_WindowLayerFlightOverlay` subclass hosting a per-plugin `ImGee::OverlayCanvas` (callout bubbles, HUD labels, rounded glass pills) with automatic monitor-resize sync, VR-safe `SetVisible()`, `0`-draw-call idle skip, off-frame-safe `MeasureBubble()`, and `XPLMGetScreenSize()` pixel <-> boxel conversion across 100%/150%/200% UI scaling.
 * **`contrib/ImgDocWindow.h` (Turnkey In-Simulator Markdown Manual Window):** Single-include `ImgWindow` subclass hosting `ImGee::DocumentViewer` with TOC jumper, live `Ctrl+F` search, companion PDF button, zoom/theme persistence hooks, and automatic disk mtime hot-reloading.
@@ -106,16 +106,15 @@ ImgWindow/
     │   ├── imgee_demo.h                   # Opt-in 8-tab interactive showcase (ShowImGeeDemoWindow/Content)
     │   ├── imgee-global.h                 # Opt-in global namespace aliases
     │   ├── docs/                          # Visual Dashboard (index.html), User Guide & UX Manifesto (MD + PDF)
-    │   ├── extensions/                    # Subsystems (Typography, Markdown, TimedTooltip, Viewport, DocViewer)
+    │   ├── extensions/                    # Subsystems (Typography, Markdown, TimedTooltip, Viewport, DocViewer, WindowChrome, Overlay)
     │   ├── widgets/                       # Immediate-mode controls, Menu Strips, file dialogs & vector icons
     │   └── themes/                        # Curated color palettes (Charcoal, Rusty, Paper Light)
     │
-    ├── DynaXPLM/                          # Package 2: Header-Only Runtime Linker for X-Plane SDK (301-440)
+    ├── DynaXPLM/                          # Package 2: Header-Only Runtime Linker for X-Plane SDK (301-440, v1.0.0)
     │   ├── DynaXPLM.h                     # Single-include umbrella (dyna::XPLM... / DynaXPLM::XPLM...)
     │   ├── dyna_XPLM*.h                   # 11 modular headers mirroring Laminar's XPLM*.h names 1-to-1
-    │   ├── tests/test_dyna_xplm.cpp       # Compile-time ABI parity + mock-runtime unit tests
-    │   ├── tools/gen_panel_graphics.py    # Dev-time generator for dyna_XPLMPanelGraphics.h
-    │   └── README.md                      # Quick start & module map
+    │   ├── LICENSE                        # BSD 3-Clause license
+    │   └── README.md                      # Quick start & module map (tests & tools live upstream in slgoldberg/DynaXPLM)
     │
     ├── extensions/                        # Backward-Compatible Forwarding Headers
     └── widgets/                           # Backward-Compatible Forwarding Headers
