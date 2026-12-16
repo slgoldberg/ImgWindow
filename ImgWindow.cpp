@@ -2250,6 +2250,7 @@ ImgWindow::updateImgui()
     }
     if (inVR != mWasInVR) {
         mWasInVR = inVR;
+        mMouseBtnDown[0] = mMouseBtnDown[1] = false;
         ResetVrCursorWatchdog(false);
         ResetVrWheelGate();
         if (inVR) {
@@ -2297,15 +2298,37 @@ ImgWindow::updateImgui()
             io.MouseDrawCursor = false;
         }
 
+        // If the simulator lost OS focus mid-drag (e.g. Alt-Tab), cleanly release any
+        // tracked mouse buttons so drags can never remain stuck on return.
+        if (!isAppForeground && (mMouseBtnDown[0] || mMouseBtnDown[1])) {
+            for (int b = 0; b < 2; ++b) {
+                if (mMouseBtnDown[b]) {
+                    mMouseBtnDown[b] = false;
+#ifdef IMGUI_V190_REFACTOR
+                    io.AddMouseButtonEvent(b, false);
+#else
+                    io.MouseDown[b] = false;
+#endif
+                }
+            }
+        }
+
+        const bool isActiveDrag = IsActiveImGuiMouseDrag();
         if (!isInsideContent) {
-            if (bUseImgCursors) {
+            if (bUseImgCursors && (!isActiveDrag || !isMouseInside)) {
                 io.MouseDrawCursor = false;
             }
+            // Never wipe MousePos to (-FLT_MAX, -FLT_MAX) while an ImGui widget drag
+            // (scrollbar, slider, drag box, text selection) is actively held -- doing so
+            // makes scrollbars jump to 0 and sliders slam to v_min as soon as the cursor
+            // crosses the window border or self-resize margin.
+            if (!isActiveDrag) {
 #ifdef IMGUI_V190_REFACTOR
-            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 #else
-            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
+            }
         }
     } else {
         // In VR, XPLMGetMouseLocationGlobal() only reports 2D desktop coordinates; X-Plane
@@ -2594,11 +2617,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
     ImGui::SetCurrentContext(mImGuiContext);
     ImGuiIO& io = ImGui::GetIO();
 
-    // Compute local ImGui coordinates without committing them to ImGuiIO yet so clicks/drags
-    // claimed by the outer self-resize border never leak onto edge-aligned ImGui widgets
-    // (such as a vertical scrollbar sitting flush against the right window border).
+    // Compute both bounded local coords (for hit tests / hover bounds) and true unclamped
+    // local coords (for active widget drags that wander outside the window rectangle).
     float localPosX = -FLT_MAX, localPosY = -FLT_MAX;
     translateToImguiSpace(x, y, localPosX, localPosY);
+    const float unclampedX = static_cast<float>(x - mLeft);
+    const float unclampedY = static_cast<float>(mTop - y);
     const int loc_x = (localPosX == -FLT_MAX) ? -1 : int(localPosX);
     const int loc_y = (localPosY == -FLT_MAX) ? -1 : int(localPosY);
     const int dx = x - lastMouseDragX;          // dragged how far since last down/drag event?
@@ -2611,10 +2635,14 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
+                // Feed true unclamped local coordinates during active drags (matching desktop
+                // GLFW/SDL/Win32/Cocoa ImGui backends) so scrollbars, sliders, drag boxes,
+                // and text selections keep tracking smoothly even when the pointer drifts
+                // outside the window bounds instead of jumping to -FLT_MAX.
 #ifdef IMGUI_V190_REFACTOR
-                io.AddMousePosEvent(localPosX, localPosY);
+                io.AddMousePosEvent(unclampedX, unclampedY);
 #else
-                io.MousePos = ImVec2(localPosX, localPosY);
+                io.MousePos = ImVec2(unclampedX, unclampedY);
                 io.MouseDown[button] = true;
 #endif
             } else {
@@ -2729,6 +2757,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             // (We intentionally still pass dragWhat.wnd through so right-click context menus and
             // interactive buttons inside SetWindowDragArea header bars continue working normally.)
             if (!(button == 0 && dragWhat.isResize())) {
+                if (button >= 0 && button < 2) {
+                    mMouseBtnDown[button] = true;
+                }
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
@@ -2761,16 +2792,22 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
         case xplm_MouseUp:
         {
             const bool wasResize = (button == 0 && dragWhat.isResize());
+            if (button >= 0 && button < 2) {
+                mMouseBtnDown[button] = false;
+            }
             if (!wasResize) {
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
+                // Release at the true unclamped local position so scrollbars/sliders finish
+                // cleanly at the release coordinate (while buttons released outside their
+                // rect still cancel normally); idle hover wipe runs on the next frame.
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
-                io.AddMousePosEvent(localPosX, localPosY);
+                io.AddMousePosEvent(unclampedX, unclampedY);
                 io.AddMouseButtonEvent(button, false);
 #else
-                io.MousePos = ImVec2(localPosX, localPosY);
+                io.MousePos = ImVec2(unclampedX, unclampedY);
                 io.MouseDown[button] = false;
 #endif
             } else {
@@ -2997,24 +3034,31 @@ ImgWindow::HandleCursorFuncCB(
     float outX, outY;
     thisWindow->translateToImguiSpace(x, y, outX, outY);
 
-    // If coordinates fall outside the window's client bounds, invalidate mouse and release cursor:
+    const bool isActiveDrag = thisWindow->IsActiveImGuiMouseDrag();
+
+    // If coordinates fall outside the window's client bounds, release cursor (and invalidate
+    // hover unless an ImGui widget drag is actively held outside the window).
     if (outX == -FLT_MAX || outY == -FLT_MAX) {
         thisWindow->ResetVrCursorWatchdog(false);
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
+        if (!isActiveDrag) {
 #ifdef IMGUI_V190_REFACTOR
-        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
 #else
-        io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
+        }
         return xplm_CursorDefault;
     }
 
     // Don't use ImGui mouse cursor handling if cursor is within special XPLM
     // self-styled resize handling regions (evaluated BEFORE AddMousePosEvent so
     // hovering the border never queues inside-window coordinates onto edge scrollbars).
-    if (thisWindow->IsInSelfResizeBorder(x, y))
+    // Exception: while an ImGui widget drag is already active (e.g. dragging the right-edge
+    // vertical scrollbar), never clobber MousePos with (-FLT_MAX, -FLT_MAX).
+    if (!isActiveDrag && thisWindow->IsInSelfResizeBorder(x, y))
     {
         thisWindow->ResetVrCursorWatchdog(false);
         // Defer to XPLM's resize cursor when inside the XPLM-managed resize grab regions:
@@ -3158,6 +3202,7 @@ ImgWindow::SetVisible(bool inIsVisible)
         }
     } else {
         // Invalidate mouse cursor and position when hiding window
+        mMouseBtnDown[0] = mMouseBtnDown[1] = false;
         ResetVrCursorWatchdog(false);
         ResetVrWheelGate();
         ImGuiContext* prevContext = ImGui::GetCurrentContext();

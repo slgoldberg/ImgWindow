@@ -37,8 +37,8 @@
 
 // Version format: MmmPP (Major, 2-digit Minor, 2-digit Patch)
 // e.g., v2.0.0 becomes 20000. v1.12.3 becomes 11203.
-#define IMGWINDOW_VERSION       "2.7.0"
-#define IMGWINDOW_VERSION_NUM   20700
+#define IMGWINDOW_VERSION       "2.7.1"
+#define IMGWINDOW_VERSION_NUM   20701
 
 #include "SystemGL.h"
 
@@ -1073,6 +1073,10 @@ private:
     float mLastVrWheelTime       = -1.0f;
     int   mLastVrWheelAxis       = -1;
     int   mLastVrWheelDir        = 0;
+
+    /** True while an ImGui mouse button drag (not window self-resize) is active */
+    bool  mMouseBtnDown[2]           = { false, false };
+    bool  IsActiveImGuiMouseDrag() const { return (mMouseBtnDown[0] || mMouseBtnDown[1]) && !dragWhat.isResize(); }
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;
