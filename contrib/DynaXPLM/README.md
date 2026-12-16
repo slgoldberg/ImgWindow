@@ -25,6 +25,11 @@ With **`DynaXPLM`**, you follow **one simple rule**:
 
 Every function in `dyna::` (short alias for `DynaXPLM::`) **always** resolves dynamically at runtime via `XPLMFindSymbol()` inside C++11 `inline` function-local `static` caches -- even when your build defines `-DXPLM400=1` through `-DXPLM430=1` -- guaranteeing zero `XPLM301+` hard links in your `.xpl`.
 
+### Real-World Example: `ImgWindow` & `FlyWithLua`
+
+- **`ImgWindow v2.7+` (Panel Graphics + OpenGL in one binary):** Compiles once against a safe legacy baseline (`XPLM301` - `XPLM430`) and uses `DynaXPLM` at runtime to render via X-Plane 12.4.4+'s native Vulkan/Metal Panel Graphics API (`XPLM440`) when present, while automatically falling back to OpenGL on X-Plane 11 and earlier X-Plane 12 builds -- no separate `.xpl` builds and no `-DXPLM440` struct-ABI breakage.
+- **`FlyWithLua v2.9.0` (Modern `XPLM 400` - `440` Lua APIs in a universal plugin):** Uses `DynaXPLM` at both layers -- indirectly through `ImgWindow` for its modern ImGui/Panel Graphics windows, and directly through `dyna::` calls to expose newer X-Plane 12 APIs (weather, DataRef inspection, multi-device FMS flight plans, and `XPLM440` utilities) to Lua scripts without breaking backwards compatibility on older X-Plane releases.
+
 ---
 
 ## When to Use `dyna::` vs. Direct `XPLM*` Calls
