@@ -80,4 +80,25 @@ namespace ImgWindowImGeeBridge {
     static AutoWireDiscreteWheelRatchet s_AutoWireDiscreteWheelRatchet;
 } // namespace ImgWindowImGeeBridge
 #endif
+
+// Automatically synchronize ImGee's TimedTooltip hoverless-pointer query (true strictly
+// in VR laser-wand mode; false in 2D desktop and when VR 3D Mouse Cursor is active) with
+// ImgWindow whenever both headers are present in a translation unit (zero coupling in core ImgWindow).
+#if defined(IMGWINDOW_H) && defined(IMGEE_TIMED_TOOLTIP_HOVERLESS_CALLBACK_DEFINED) && !defined(IMGWINDOW_TOOLTIP_HOVERLESS_AUTOWIRED)
+#define IMGWINDOW_TOOLTIP_HOVERLESS_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    inline bool QueryCurrentImgWindowHoverlessPointer() {
+        ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
+        return (w != nullptr && w->IsUsingVrWand());
+    }
+    struct AutoWireTooltipHoverlessPointer {
+        AutoWireTooltipHoverlessPointer() {
+            if (ImGui::TimedTooltip::GetHostHoverlessPointerCallback() == nullptr) {
+                ImGui::TimedTooltip::SetHostHoverlessPointerCallback(&QueryCurrentImgWindowHoverlessPointer);
+            }
+        }
+    };
+    static AutoWireTooltipHoverlessPointer s_AutoWireTooltipHoverlessPointer;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif // IMGUI_CONTRIB_IMGEE_H
