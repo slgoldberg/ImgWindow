@@ -1,7 +1,7 @@
 # `DynaXPLM` -- Header-Only Runtime Linker for the X-Plane SDK
 
 > [!NOTE]
-> **Vendored Snapshot:** This folder is a clean, header-only vendored copy of [**`slgoldberg/DynaXPLM`**](https://github.com/slgoldberg/DynaXPLM) (`v1.0.0`, commit `f2eaddc`, verified against official [`X-Plane/xpsdk`](https://github.com/X-Plane/xpsdk) `xpsdk_4.4.0-r2`). For upstream issues, PRs, standalone releases, ABI tests, and the Panel Graphics generator (`tools/gen_panel_graphics.py`), see the standalone [`DynaXPLM` repository](https://github.com/slgoldberg/DynaXPLM).
+> **Vendored Snapshot:** This folder is a clean, header-only vendored copy of [**`slgoldberg/DynaXPLM`**](https://github.com/slgoldberg/DynaXPLM) (`v1.0.1`, commit `a0fe117`, verified against official [`X-Plane/xpsdk`](https://github.com/X-Plane/xpsdk) `xpsdk_4.4.0-r2`). For upstream issues, PRs, standalone releases, ABI tests, and the Panel Graphics generator (`tools/gen_panel_graphics.py`), see the standalone [`DynaXPLM` repository](https://github.com/slgoldberg/DynaXPLM).
 
 [![CI](https://github.com/slgoldberg/DynaXPLM/actions/workflows/ci.yml/badge.svg)](https://github.com/slgoldberg/DynaXPLM/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
@@ -52,7 +52,7 @@ Laminar never released an `XPLM310` -- `302` and `303` only added two constants 
 | **`XPLM410`** | XP 12.04+ | Multi-device FMS flight plans, Avionics creation & extended customization | **100% dynamic** (`dyna::Has410()`) |
 | **`XPLM420`** | XP 12.1.4+ | Extended Weather (`WeatherInfo_t_420` + setters), `XPLMInstanceSetPositionDouble`, `XPLMOpenBrowser` | **100% dynamic** (`dyna::Has420()`) |
 | **`XPLM430`** | XP 12.2+ | `XPLMInitFlight`, `XPLMUpdateFlight` | **100% dynamic** (`dyna::Has430()`) |
-| **`XPLM440`** | XP 12.4.4+ | Panel Graphics (83 APIs), `XPLMCreateWindow_t_440`, `XPLMReloadThisPlugin`, `XPLMGetModifierKeys`, `XPLMGetProLicenseStatus`, `snow_coverage_pct` | **100% dynamic** (`dyna::Has440()`, `dyna::HasSafePanelGraphics()`) |
+| **`XPLM440`** | XP 12.4.4+ | Panel Graphics (83 APIs), Browser Window/Avionics + `XPLMReturnString`, `XPLMCreateWindow_t_440`, `XPLMReloadThisPlugin`, `XPLMGetModifierKeys`, `XPLMGetProLicenseStatus`, `snow_coverage_pct` | **100% dynamic** (`dyna::Has440()`, `dyna::HasSafePanelGraphics()`) |
 
 ---
 
@@ -106,7 +106,7 @@ if (dyna::Has_XPLMReloadThisPlugin()) {
 
 ---
 
-## Modular Header Map (`161` Dynamic XPLM APIs -- Mirroring Laminar's Header Names!)
+## Modular Header Map (`162` Dynamic XPLM APIs -- Mirroring Laminar's Header Names!)
 
 Include **`DynaXPLM.h`** for everything, or include only the **`dyna_<LaminarHeader>.h`** modules you need (matching the `dyna::` call-site prefix 1-to-1):
 
@@ -117,7 +117,7 @@ Include **`DynaXPLM.h`** for everything, or include only the **`dyna_<LaminarHea
 | `dyna_XPLMWeather.h` | `400`/`420`/`440` | All `8` Weather APIs + versioned `XPLMWeatherInfo_t_400` / `_420` / `_440` + `WeatherInfoStructSize()` / `InitWeatherInfo()` |
 | `dyna_XPLMNavigation.h` | `410` | All `13` FMS Flight Plan APIs + `XPLMNavFlightPlan` |
 | `dyna_XPLMPlugin.h` | `301`-`440` | `XPLM_MSG_*` constants (`109`-`116`) + `XPLMReloadThisPlugin` (`1` API) |
-| `dyna_XPLMUtilities.h` | `400`/`440` | `xplm_Language_Ukrainian`, `XPLMProLicenseStatus`, `XPLMGetProLicenseStatus` (`1` API) |
+| `dyna_XPLMUtilities.h` | `400`/`440` | `xplm_Language_Ukrainian`, `XPLMProLicenseStatus`, `XPLMGetProLicenseStatus`, `XPLMReturnString` (`2` APIs) |
 | `dyna_XPLMDisplay.h` | `301`-`440` | All `37` VR / ModifierKeys / Browser / Avionics APIs + versioned `XPLMCreateWindow_t_301`/`440`, `XPLMCustomizeAvionics_t_400`/`410`/`440`, `XPLMCreateAvionics_t_410`/`440` + `Init*()` helpers & `XPLMCreateWindowEx` |
 | `dyna_XPLMSound.h` | `400` | All `7` PCM bus & 3D spatial audio APIs (+ `XPLMGetFMODStudio`/`ChannelGroup` when `_FMOD_COMMON_H` is defined) |
 | `dyna_XPLMInstance.h` | `420`/`440` | `XPLMDrawInfoDouble_t`, `XPLMCoordinateSpace_t`, `XPLMCreateInstance_t`, all `4` Instance APIs |
@@ -135,7 +135,7 @@ Every wrapped function `XPLMFoo` exposes three inline entry points inside `names
 - `dyna::XPLMFoo(...)` -- safe wrapper calling through the cached pointer (no-op / safe sentinel return if unavailable).
 
 ### Important Usage Notes & Requirements
-- **Language & Baseline Floor:** Header-only **C++11+** (not plain C); assumes a baseline floor of `XPLM300` (X-Plane 11.10+) and dynamically links all `161` official APIs introduced in `XPLM 301` through `XPLM 440` (`DYNAXPLM_MAX_SDK_VERSION == 440`, verified against official [**`X-Plane/xpsdk` `xpsdk_4.4.0-r2`**](https://github.com/X-Plane/xpsdk/releases/tag/xpsdk_4.4.0-r2)).
+- **Language & Baseline Floor:** Header-only **C++11+** (not plain C); assumes a baseline floor of `XPLM300` (X-Plane 11.10+) and dynamically links all `162` official APIs introduced in `XPLM 301` through `XPLM 440` (`DYNAXPLM_MAX_SDK_VERSION == 440`, verified against official [**`X-Plane/xpsdk` `xpsdk_4.4.0-r2`**](https://github.com/X-Plane/xpsdk/releases/tag/xpsdk_4.4.0-r2)).
 - **Lifecycle Rule:** Do not call `dyna::...` inside a C++ global static constructor before `XPluginStart()` -- XPLM symbol resolution and `XPLMGetVersions()` are only valid once X-Plane enters `XPluginStart()`.
 - **Pure XPLM (Zero OS Dependencies):** Functions like `dyna::XPLMGetModifierKeys()` resolve the pure `XPLM 440` symbol without pulling in platform OS libraries.
 - **Note on `XPLMCustomizeAvionics_t`:** Unlike `XPLMWeatherInfo_t`, `XPLMCreateWindow_t`, and `XPLMCreateAvionics_t` (which are strictly append-only across tiers), Laminar inserted 9 callbacks *before* `refcon` in `XPLMCustomizeAvionics_t` in `XPLM 410`. Use `XPLMCustomizeAvionics_t_400` when `!dyna::Has410()` and `XPLMCustomizeAvionics_t_410` / `_440` when `dyna::Has410()`.

@@ -1,7 +1,8 @@
 /*
  * DynaXPLM -- XPLMUtilities.h Dynamic APIs & Constants (XPLM 400 / 440)
  *
- * Covers xplm_Language_Ukrainian (XPLM 400) and XPLMGetProLicenseStatus (XPLM 440).
+ * Covers xplm_Language_Ukrainian (XPLM 400), XPLMGetProLicenseStatus (XPLM 440),
+ * and XPLMReturnString (XPLM 440, required by Browser Window/Avionics callbacks).
  *
  * Copyright (c) 2026 Steven L. Goldberg (@slgoldberg)
  * Conceived, architected, and maintained by Steven L. Goldberg
@@ -41,6 +42,25 @@ inline bool Has_XPLMGetProLicenseStatus() { return Get_XPLMGetProLicenseStatus()
 inline XPLMProLicenseStatus XPLMGetProLicenseStatus() {
     XPLMGetProLicenseStatus_f fn = Get_XPLMGetProLicenseStatus();
     return (fn != nullptr) ? fn() : xplm_ProLicense_Unknown;
+}
+
+// ---------------------------------------------------------------------------
+// XPLMReturnString (XPLM 440 -- Browser Window / Avionics string callback return)
+// ---------------------------------------------------------------------------
+// Copies inString into X-Plane's host-managed callback return slot. Must only
+// be called inside an XPLM callback whose return type is const char* (e.g.
+// XPLMBrowserCallback_f / XPLMAvionicsBrowserCallback_f).
+typedef const char* (*XPLMReturnString_f)(const char* inString);
+
+inline XPLMReturnString_f Get_XPLMReturnString() {
+    static XPLMReturnString_f s_fn =
+        Detail::FindSymbol<XPLMReturnString_f>("XPLMReturnString");
+    return s_fn;
+}
+inline bool Has_XPLMReturnString() { return Get_XPLMReturnString() != nullptr; }
+inline const char* XPLMReturnString(const char* inString) {
+    XPLMReturnString_f fn = Get_XPLMReturnString();
+    return (fn != nullptr) ? fn(inString) : nullptr;
 }
 
 } // namespace DynaXPLM
