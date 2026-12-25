@@ -50,6 +50,7 @@
 #endif
 
 #include <climits>
+#include <cstdint>
 #include <string>
 #include <memory>
 #include <vector>
@@ -1145,12 +1146,20 @@ namespace ImGui {
             static NamedTextureResolverFn s_Resolver = nullptr;
             return s_Resolver;
         }
+#ifndef IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED
+#define IMGUI_NAMED_TEXTURE_RESOLVER_EPOCH_DEFINED
+        inline uint32_t& GetNamedTextureResolverEpoch() {
+            static uint32_t s_Epoch = 1u;
+            return s_Epoch;
+        }
+#endif
     }
 #endif
 #ifndef IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
 #define IMGUI_SET_NAMED_TEXTURE_RESOLVER_DEFINED
     inline void SetNamedTextureResolver(Detail::NamedTextureResolverFn fn) {
         Detail::GetNamedTextureResolver() = fn;
+        ++Detail::GetNamedTextureResolverEpoch();
     }
 #endif
 
