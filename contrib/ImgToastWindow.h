@@ -1,0 +1,430 @@
+// ============================================================================
+// ImgWindow Contrib: Layer-3 Toast ("Growl") Alert Host (ImgToastWindow.h)
+// ----------------------------------------------------------------------------
+// Author: Steven L. Goldberg (@slgoldberg)
+// License: BSD 3-Clause (see LICENSE / ImgWindow license terms)
+//
+// Purely additive Layer-3 X-Plane host connecting:
+//   - Layer 1: Core ImgWindow (xplm_WindowLayerFloatingWindows +
+//              xplm_WindowDecorationNone + WindowAnchor + ResizeAnchored()
+//              shrink-wrap; universal Panel Graphics on XP 12.4.4+ and OpenGL
+//              fallback on older simulators)
+//   - Layer 2: Standalone ImGee ToastManager (ImGui::ToastManager,
+//              ToastRequest, ToastConfig, ToastSeverity -- priority gating,
+//              wall-clock TTL, hover-to-pause, explicit [X] Dismiss vs. body
+//              Consume, opaque-backdrop default)
+//
+// Features:
+//   - Per-plugin instance (zero global singletons; zero edits to core ImgWindow)
+//   - FloatingWindows Z-order so urgent alerts render cleanly above settings
+//     panels, while tightly shrink-wrapping to the active toast card so pixels
+//     outside the alert stay 100% click-through & wheel-through
+//   - 2D auto-show on Post() and auto-hide when idle (literal 0.00 ms idle cost)
+//   - Monitor-anchor positioning (TopCenter default with automatic Main Monitor
+//     top menu-bar clearance) + user drag-to-reposition in Placement Preview mode
+//   - Persistent VR anchor option (RFC Section 7.1 Option A): stays alive at
+//     the user's 3D VR pose emitting 0 draw calls when idle so X-Plane never
+//     resets VR placement behind the glareshield on the next alert
+//   - Unified XPLMGetElapsedTime() clock across off-frame flight-loop Post()
+//     calls and on-frame Render() ticks
+//
+// Core ImgWindow.h remains 100% decoupled from ImGee -- include this header
+// only in translation units that opt into ImgToastWindow.
+// ============================================================================
+
+#pragma once
+
+#ifndef IMGWINDOW_CONTRIB_IMGTOASTWINDOW_H
+#define IMGWINDOW_CONTRIB_IMGTOASTWINDOW_H
+
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#pragma push_macro("min")
+#pragma push_macro("max")
+#undef min
+#undef max
+#endif
+
+#include "../ImgWindow.h"
+#include "imgee.h"
+
+#if defined(IMGUI_TOAST_H)
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "XPLMProcessing.h"
+
+class ImgToastWindow : public ImgWindow {
+public:
+    /** Constructs a compact, chromeless floating toast host window on
+     *  xplm_WindowLayerFloatingWindows (Panel Graphics on XP 12.4.4+, OpenGL
+     *  fallback on older sims). Starts hidden until Post() or SetPlacementPreview(true).
+     *
+     *  @param debugTitle       Internal XPLM title (never shown on screen).
+     *  @param anchor           Normalized screen/window anchor (default TopCenter).
+     *  @param externalManager  Optional caller-owned ToastManager (nullptr = owned internally). */
+    explicit ImgToastWindow(
+        const std::string& debugTitle = "ImgToastWindow",
+        WindowAnchor anchor = WindowAnchor::TopCenter(),
+        ImGui::ToastManager* externalManager = nullptr)
+        : ImgWindow(
+            InitialGeom(anchor, 320, 72, 20, 16),
+            xplm_WindowDecorationNone,
+            xplm_WindowLayerFloatingWindows,
+            true)
+        , mExternalManager(externalManager)
+        , mScreenAnchor(anchor)
+    {
+        mToastImGuiContext = ImGui::GetCurrentContext();
+        SetWindowTitle(debugTitle);
+        SetWindowAnchor(anchor);
+        SetWindowResizingLimits(160, 36, 960, 720);
+        // Toast windows are not user-draggable during normal alerts so clicking
+        // the toast body triggers Consume() cleanly without accidental drags.
+        ClearWindowDragArea();
+
+        if (mToastImGuiContext) {
+            ImGuiIO& io = ImGui::GetIO();
+            io.IniFilename = nullptr;
+            io.LogFilename = nullptr;
+
+            ImGuiStyle& style = ImGui::GetStyle();
+            style.WindowPadding    = ImVec2(0.0f, 0.0f);
+            style.WindowBorderSize = 0.0f;
+            style.WindowRounding   = 0.0f;
+            style.Colors[ImGuiCol_WindowBg].w = 0.0f;
+        }
+    }
+
+    ~ImgToastWindow() override = default;
+
+    // --- Accessors ---
+    ImGui::ToastManager&       GetManager()       { return mExternalManager ? *mExternalManager : mOwnedManager; }
+    const ImGui::ToastManager& GetManager() const { return mExternalManager ? *mExternalManager : mOwnedManager; }
+
+    ImGui::ToastConfig&        GetConfig()        { return mConfig; }
+    const ImGui::ToastConfig&  GetConfig() const  { return mConfig; }
+
+    ImGuiContext* GetToastImGuiContext() const    { return mToastImGuiContext; }
+
+    /** Applies a style/theme callback inside this toast window's ImGuiContext
+     *  while preserving transparent outer chrome (WindowBg.w = 0, zero padding)
+     *  and restoring the caller's previous ImGuiContext cleanly. */
+    template <typename Fn>
+    void WithToastContext(Fn&& fn) {
+        ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+        if (mToastImGuiContext) {
+            ImGui::SetCurrentContext(mToastImGuiContext);
+        }
+        fn();
+        if (mToastImGuiContext) {
+            ImGuiStyle& style = ImGui::GetStyle();
+            style.WindowPadding    = ImVec2(0.0f, 0.0f);
+            style.WindowBorderSize = 0.0f;
+            style.WindowRounding   = 0.0f;
+            style.Colors[ImGuiCol_WindowBg].w = 0.0f;
+        }
+        ImGui::SetCurrentContext(prevCtx);
+    }
+
+    // --- Anchor & Positioning Policy ---
+    /** Configures the 2D screen anchor and edge margins (boxels). Automatically
+     *  clears X-Plane's top menu bar when top-anchored (anchor.y <= 0.1f) and
+     *  sets ToastConfig::grow_upward = true when bottom-anchored (anchor.y >= 0.9f). */
+    void SetScreenAnchor(WindowAnchor anchor, int marginX = 20, int marginY = 16) {
+        mScreenAnchor       = anchor;
+        mMarginX            = (marginX >= 0) ? marginX : 0;
+        mMarginY            = (marginY >= 0) ? marginY : 0;
+        mHasUserPlaced2D    = false;
+        mConfig.grow_upward = (anchor.y >= 0.9f);
+        SetWindowAnchor(anchor);
+        if (!IsInVR() && !IsPoppedOut()) {
+            int curW = 320, curH = 72;
+            GetCurrentWindowSize(curW, curH);
+            PositionAtScreenAnchor(curW, curH);
+        }
+    }
+
+    WindowAnchor GetScreenAnchor() const { return mScreenAnchor; }
+
+    /** Controls whether top-anchored 2D toasts add ImgWindow::GetTopMenuBarMargin()
+     *  clearance (default: true). */
+    void SetAvoidTopMenuBar(bool enable) { mAvoidTopMenuBar = enable; }
+    bool GetAvoidTopMenuBar() const      { return mAvoidTopMenuBar; }
+
+    /** Controls VR persistent-idle behavior (RFC Section 7.1 Option A, default: true).
+     *  When true, once shown in VR the window stays visible emitting 0 draw calls
+     *  when idle so X-Plane does not reset its user-placed 3D VR pose on the next alert. */
+    void SetVrPersistentIdle(bool enable) { mVrPersistentIdle = enable; }
+    bool GetVrPersistentIdle() const      { return mVrPersistentIdle; }
+
+    /** Enables or disables interactive Placement Preview mode (for plugin settings
+     *  "Position Alerts" button): shows a sample draggable card in 2D or VR so the
+     *  user can park alerts effortlessly without chasing a 4-second live toast. */
+    void SetPlacementPreview(bool enable, const std::string& sampleTitle = "Alert Position Preview",
+                             const std::string& sampleBody = "Drag to reposition alerts, then click Done.") {
+        if (mPlacementPreview == enable) return;
+        mPlacementPreview = enable;
+        mPreviewTitle     = sampleTitle;
+        mPreviewBody      = sampleBody;
+        if (mPlacementPreview) {
+            SetWindowDragArea(0, 0, INT_MAX, INT_MAX);
+            if (!IsInVR() && !IsPoppedOut() && !mHasUserPlaced2D) {
+                int curW = 320, curH = 84;
+                GetCurrentWindowSize(curW, curH);
+                PositionAtScreenAnchor(curW, curH);
+            }
+            SetVisible(true);
+        } else {
+            ClearWindowDragArea();
+            SyncVisibility();
+        }
+    }
+    bool IsPlacementPreview() const { return mPlacementPreview; }
+
+    // --- High-Level Toast Dispatch & Command-Bindable Actions ---
+    /** Posts a toast using XPLMGetElapsedTime() and automatically reveals the
+     *  host window if accepted (returns toast ID, or 0 if priority-gated). */
+    uint64_t Post(ImGui::ToastRequest req, double now_sec = -1.0) {
+        const double now = ResolveXplmTime(now_sec);
+        const uint64_t id = GetManager().Post(std::move(req), now);
+        if (id != 0) {
+            EnsureVisibleForActiveAlert();
+        }
+        return id;
+    }
+
+    bool HasActive(double now_sec = -1.0) const {
+        return GetManager().HasActive(ResolveXplmTime(now_sec));
+    }
+
+    int ActiveCount(double now_sec = -1.0) const {
+        return GetManager().ActiveCount(ResolveXplmTime(now_sec));
+    }
+
+    bool Dismiss(uint64_t id) {
+        const bool ok = GetManager().Dismiss(id);
+        SyncVisibility();
+        return ok;
+    }
+
+    bool Consume(uint64_t id) {
+        const bool ok = GetManager().Consume(id);
+        SyncVisibility();
+        return ok;
+    }
+
+    bool DismissActive() {
+        const bool ok = GetManager().DismissActive();
+        SyncVisibility();
+        return ok;
+    }
+
+    bool ConsumeActive() {
+        const bool ok = GetManager().ConsumeActive();
+        SyncVisibility();
+        return ok;
+    }
+
+    void DismissAll() {
+        GetManager().DismissAll();
+        SyncVisibility();
+    }
+
+    /** Reconciles window visibility with active toast / preview / VR state. */
+    void SyncVisibility(double now_sec = -1.0) {
+        const bool active = mPlacementPreview || HasActive(now_sec);
+        if (active) {
+            EnsureVisibleForActiveAlert();
+        } else if (GetVisible()) {
+            if (!IsInVR() || !mVrPersistentIdle) {
+                SetVisible(false);
+            }
+        }
+    }
+
+protected:
+    void onMoveEnd(bool committed) override {
+        if (committed && mPlacementPreview && !IsInVR() && !IsPoppedOut()) {
+            mHasUserPlaced2D = true;
+        }
+    }
+
+    ImGuiWindowFlags_ beforeBegin() override {
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.LogFilename = nullptr;
+        return static_cast<ImGuiWindowFlags_>(
+            ImGuiWindowFlags_NoDecoration |
+            ImGuiWindowFlags_NoBackground |
+            ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoNav |
+            ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoScrollWithMouse |
+            ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoFocusOnAppearing |
+            ImGuiWindowFlags_NoBringToFrontOnFocus);
+    }
+
+    void buildInterface() override {
+        const double now = ResolveXplmTime(-1.0);
+
+        if (mPlacementPreview) {
+            BuildPlacementPreviewCard();
+            return;
+        }
+
+        ImGui::ToastManager& mgr = GetManager();
+        if (!mgr.HasActive(now)) {
+            if (!IsInVR() || !mVrPersistentIdle) {
+                SetVisible(false);
+            }
+            return; // 0 vertices / 0 Panel Graphics draw calls when idle
+        }
+
+        const ImVec2 measured = mgr.Render(mConfig, now, nullptr);
+        if (measured.x > 1.0f && measured.y > 1.0f) {
+            ShrinkWrapToMeasured(measured);
+        }
+
+        // If Dismiss/Consume or TTL expiry cleared the final toast during Render(),
+        // hide cleanly on 2D immediately so no empty frame lingers.
+        if (!mgr.HasActive(now) && (!IsInVR() || !mVrPersistentIdle)) {
+            SetVisible(false);
+        }
+    }
+
+private:
+    static double ResolveXplmTime(double now_sec) {
+        return (now_sec >= 0.0) ? now_sec : static_cast<double>(XPLMGetElapsedTime());
+    }
+
+    static WindowGeometry InitialGeom(WindowAnchor anchor, int w, int h, int marginX, int marginY) {
+        int monL = 0, monT = 1080, monR = 1920, monB = 0;
+        ImgWindow::GetMainMonitorBoundsGlobal(&monL, &monT, &monR, &monB);
+        if (monR <= monL || monT <= monB) {
+            monL = 0; monB = 0; monR = 1920; monT = 1080;
+        }
+        const int topClear = (anchor.y <= 0.1f) ? (ImgWindow::GetTopMenuBarMargin() + marginY) : marginY;
+        const int availW   = (std::max)(w, (monR - monL) - 2 * marginX);
+        const int availH   = (std::max)(h, (monT - monB) - topClear - marginY);
+        const int left     = monL + marginX + static_cast<int>(std::lround(static_cast<double>(availW - w) * static_cast<double>(anchor.x)));
+        const int top      = (monT - topClear) - static_cast<int>(std::lround(static_cast<double>(availH - h) * static_cast<double>(anchor.y)));
+        return WindowGeometry(left, top, left + w, top - h);
+    }
+
+    void GetCurrentWindowSize(int& outW, int& outH) const {
+        int l = 0, t = 0, r = 0, b = 0;
+        GetWindowGeometry(l, t, r, b);
+        outW = (r > l) ? (r - l) : 320;
+        outH = (t > b) ? (t - b) : 72;
+    }
+
+    void PositionAtScreenAnchor(int w, int h) {
+        const int topMargin = (mAvoidTopMenuBar && mScreenAnchor.y <= 0.1f)
+            ? (ImgWindow::GetTopMenuBarMargin() + mMarginY)
+            : mMarginY;
+        int monL = 0, monT = 1080, monR = 1920, monB = 0;
+        ImgWindow::GetMainMonitorBoundsGlobal(&monL, &monT, &monR, &monB);
+        if (monR <= monL || monT <= monB) {
+            monL = 0; monB = 0; monR = 1920; monT = 1080;
+        }
+        const int availW = (std::max)(w, (monR - monL) - 2 * mMarginX);
+        const int availH = (std::max)(h, (monT - monB) - topMargin - mMarginY);
+        const int left   = monL + mMarginX + static_cast<int>(std::lround(static_cast<double>(availW - w) * static_cast<double>(mScreenAnchor.x)));
+        const int top    = (monT - topMargin) - static_cast<int>(std::lround(static_cast<double>(availH - h) * static_cast<double>(mScreenAnchor.y)));
+        SetWindowGeometry(left, top, left + w, top - h);
+    }
+
+    void EnsureVisibleForActiveAlert() {
+        if (!GetVisible()) {
+            if (!IsInVR() && !IsPoppedOut() && !mHasUserPlaced2D) {
+                int curW = (mLastWrapW > 0) ? mLastWrapW : static_cast<int>(std::ceil((std::max)(mConfig.min_width, 280.0f)));
+                int curH = (mLastWrapH > 0) ? mLastWrapH : 72;
+                PositionAtScreenAnchor(curW, curH);
+            }
+            SetVisible(true);
+        }
+    }
+
+    void ShrinkWrapToMeasured(const ImVec2& measured) {
+        const int targetW = (std::max)(160, static_cast<int>(std::ceil(measured.x)) + 2);
+        const int targetH = (std::max)(36,  static_cast<int>(std::ceil(measured.y)) + 2);
+        if (std::abs(targetW - mLastWrapW) <= 1 && std::abs(targetH - mLastWrapH) <= 1) {
+            return;
+        }
+        mLastWrapW = targetW;
+        mLastWrapH = targetH;
+        if (!IsInVR() && !IsPoppedOut()) {
+            if (mHasUserPlaced2D) {
+                ResizeAnchored(targetW, targetH, false);
+            } else {
+                PositionAtScreenAnchor(targetW, targetH);
+            }
+        } else if (IsInVR()) {
+            SetWindowGeometryVR(targetW, targetH);
+        }
+    }
+
+    void BuildPlacementPreviewCard() {
+        const float cardW = (std::max)(mConfig.min_width, 320.0f);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.14f, 0.20f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_Border,  ImVec4(0.35f, 0.65f, 0.98f, 1.00f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 6.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 8.0f));
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19140)
+        const ImGuiChildFlags cflags = ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY;
+        ImGui::BeginChild("##img_toast_preview", ImVec2(cardW, 0.0f), cflags,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
+        const ImGuiChildFlags cflags = ImGuiChildFlags_Border | ImGuiChildFlags_AutoResizeY;
+        ImGui::BeginChild("##img_toast_preview", ImVec2(cardW, 0.0f), cflags,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+#else
+        ImGui::BeginChild("##img_toast_preview", ImVec2(cardW, 88.0f), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+#endif
+        ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "%s", mPreviewTitle.c_str());
+        ImGui::TextWrapped("%s", mPreviewBody.c_str());
+        ImGui::Spacing();
+        if (ImGui::Button("Done##img_toast_preview_done")) {
+            SetPlacementPreview(false);
+        }
+        const ImVec2 sz = ImGui::GetWindowSize();
+        ImGui::EndChild();
+        ImGui::PopStyleVar(3);
+        ImGui::PopStyleColor(2);
+        if (sz.x > 1.0f && sz.y > 1.0f) {
+            ShrinkWrapToMeasured(sz);
+        }
+    }
+
+    ImGui::ToastManager  mOwnedManager;
+    ImGui::ToastManager* mExternalManager   = nullptr;
+    ImGui::ToastConfig   mConfig;
+    ImGuiContext*        mToastImGuiContext = nullptr;
+    WindowAnchor         mScreenAnchor      = WindowAnchor::TopCenter();
+    int                  mMarginX           = 20;
+    int                  mMarginY           = 16;
+    bool                 mAvoidTopMenuBar   = true;
+    bool                 mVrPersistentIdle  = true;
+    bool                 mHasUserPlaced2D   = false;
+    bool                 mPlacementPreview  = false;
+    int                  mLastWrapW         = 0;
+    int                  mLastWrapH         = 0;
+    std::string          mPreviewTitle;
+    std::string          mPreviewBody;
+};
+
+#endif // IMGUI_TOAST_H
+
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#pragma pop_macro("max")
+#pragma pop_macro("min")
+#endif
+
+#endif // IMGWINDOW_CONTRIB_IMGTOASTWINDOW_H

@@ -323,36 +323,71 @@ public:
         return m;
     }
 
+    /** Enables or disables selective interactive input on this FlightOverlay
+     *  window (for subclasses or interactive OverlayCanvas items that populate
+     *  hit rects via buildOverlayExtras() / SetOverlayInteractiveHitRects()).
+     *  When false (default), the window remains 100% passive click-through. */
+    void SetInteractiveOverlayEnabled(bool enable, bool enableDynamicCursors = true) {
+        mInteractiveEnabled = enable;
+        SetImgCursorHandling(enable && enableDynamicCursors);
+        if (!enable) {
+            ClearOverlayInteractiveHitRects();
+        }
+    }
+    bool IsInteractiveOverlayEnabled() const { return mInteractiveEnabled; }
+
 protected:
+    /** Optional hook for subclasses that render additional interactive ImGui
+     *  overlay items on top of mCanvas. Append each item's local ImGui bounds
+     *  (x0, y0, x1, y1) to outHitRects to opt those pixels into click/hover/wheel
+     *  routing while leaving the rest of the screen 100% click-through. */
+    virtual void buildOverlayExtras(std::vector<OverlayHitRect>& /*outHitRects*/) {}
+
     ImGuiWindowFlags_ beforeBegin() override {
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        return static_cast<ImGuiWindowFlags_>(
+        ImGuiWindowFlags flags =
             ImGuiWindowFlags_NoDecoration |
             ImGuiWindowFlags_NoBackground |
-            ImGuiWindowFlags_NoInputs |
             ImGuiWindowFlags_NoMove |
             ImGuiWindowFlags_NoNav |
             ImGuiWindowFlags_NoScrollbar |
             ImGuiWindowFlags_NoScrollWithMouse |
             ImGuiWindowFlags_NoSavedSettings |
             ImGuiWindowFlags_NoFocusOnAppearing |
-            ImGuiWindowFlags_NoBringToFrontOnFocus);
+            ImGuiWindowFlags_NoBringToFrontOnFocus;
+        if (!mInteractiveEnabled && !HasOverlayInteractiveHitRects()) {
+            flags |= ImGuiWindowFlags_NoInputs;
+        }
+        return static_cast<ImGuiWindowFlags_>(flags);
     }
 
     void buildInterface() override {
         // FlightOverlay is a 2D monitor surface; clean no-op if ever active in VR.
         if (IsInVR()) {
+            ClearOverlayInteractiveHitRects();
             return;
         }
         SyncMonitorBounds();
         UpdateDynamicTopMenuBarMargin();
         const double now = ResolveXplmTime(-1.0);
-        if (mCanvas.IsEmpty(now)) {
-            return; // 0 vertices / 0 Panel Graphics draw calls when idle!
+        const bool canvasEmpty = mCanvas.IsEmpty(now);
+        if (!canvasEmpty) {
+            mCanvas.Render(ImGui::GetWindowSize(), now);
         }
-        mCanvas.Render(ImGui::GetWindowSize(), now);
+
+        if (mInteractiveEnabled) {
+            mPendingHitRects.clear();
+            buildOverlayExtras(mPendingHitRects);
+            if (mPendingHitRects.empty()) {
+                ClearOverlayInteractiveHitRects();
+            } else {
+                SetOverlayInteractiveHitRects(mPendingHitRects);
+            }
+        } else if (canvasEmpty) {
+            ClearOverlayInteractiveHitRects();
+        }
     }
 
 private:
@@ -384,14 +419,16 @@ private:
         return b[idx];
     }
 
-    ImGui::OverlayCanvas mCanvas;
-    ImGuiContext*        mOverlayImGuiContext = nullptr;
-    bool                 mSpanAllMonitors     = false;
-    bool                 mAvoidMenuBarOnHover = true;
-    int                  mLastL               = 0;
-    int                  mLastT               = 0;
-    int                  mLastR               = 0;
-    int                  mLastB               = 0;
+    ImGui::OverlayCanvas        mCanvas;
+    ImGuiContext*               mOverlayImGuiContext = nullptr;
+    std::vector<OverlayHitRect> mPendingHitRects;
+    bool                        mSpanAllMonitors     = false;
+    bool                        mAvoidMenuBarOnHover = true;
+    bool                        mInteractiveEnabled  = false;
+    int                         mLastL               = 0;
+    int                         mLastT               = 0;
+    int                         mLastR               = 0;
+    int                         mLastB               = 0;
 };
 
 #endif // IMGUI_OVERLAY_CANVAS_H

@@ -500,6 +500,7 @@ ImgWindow::ImgWindow(
     mBottom(bottom),
     mLeft(left),
     mRight(right),
+    bCanMove(layer != xplm_WindowLayerFlightOverlay || decoration != xplm_WindowDecorationNone),
     bHandleWndResize(xplm_WindowDecorationSelfDecoratedResizable == decoration),
     mDecoration(decoration),
     mPreferredLayer(layer),
@@ -2287,11 +2288,38 @@ ImgWindow::updateImgui()
 #endif
 
         const bool isAppForeground = IsHostAppForeground();
-        const bool isWindowInFront = (isAppForeground || bAllowBackgroundHover) && IsWindowInFront();
-        const bool isMouseInside = isWindowInFront && (mouseX >= mLeft && mouseX <= mRight &&
-                                                       mouseY >= mBottom && mouseY <= mTop);
-
-        const bool isInsideContent = isMouseInside && !IsInSelfResizeBorder(mouseX, mouseY);
+        const bool isImmovableOverlay = (mPreferredLayer == xplm_WindowLayerFlightOverlay && !bCanMove);
+        bool isMouseInside = false;
+        bool isInsideContent = false;
+        if (isImmovableOverlay) {
+            if (!mOverlayHitRects.empty()) {
+                if (mOverlayCursorSeenFrame) {
+                    mOverlayCursorSeenFrame  = false;
+                    mOverlayCursorMissFrames = 0;
+                } else if (mOverlayHoverWasInside) {
+                    if (++mOverlayCursorMissFrames >= 2) {
+                        // Another floating window likely occluded this overlay rect so X-Plane
+                        // stopped routing HandleCursorFuncCB here; release stale hover.
+                        mOverlayHoverWasInside   = false;
+                        mOverlayCursorMissFrames = 0;
+                    }
+                }
+                float localX = -FLT_MAX, localY = -FLT_MAX;
+                translateToImguiSpace(mouseX, mouseY, localX, localY);
+                const bool inRect = IsPointInOverlayHitRects(localX, localY);
+                isMouseInside = (isAppForeground || bAllowBackgroundHover) && mOverlayHoverWasInside && inRect;
+                isInsideContent = isMouseInside;
+            } else {
+                mOverlayHoverWasInside   = false;
+                mOverlayCursorSeenFrame  = false;
+                mOverlayCursorMissFrames = 0;
+            }
+        } else {
+            const bool isWindowInFront = (isAppForeground || bAllowBackgroundHover) && IsWindowInFront();
+            isMouseInside = isWindowInFront && (mouseX >= mLeft && mouseX <= mRight &&
+                                                mouseY >= mBottom && mouseY <= mTop);
+            isInsideContent = isMouseInside && !IsInSelfResizeBorder(mouseX, mouseY);
+        }
 
         const bool effectiveImgCursors = IsEffectiveImgCursorEnabled();
         if ((!isAppForeground || !effectiveImgCursors) && bUseImgCursors) {
@@ -2304,6 +2332,7 @@ ImgWindow::updateImgui()
             for (int b = 0; b < 2; ++b) {
                 if (mMouseBtnDown[b]) {
                     mMouseBtnDown[b] = false;
+                    mOverlayPointerCaptured[b] = false;
 #ifdef IMGUI_V190_REFACTOR
                     io.AddMouseButtonEvent(b, false);
 #else
@@ -2603,10 +2632,30 @@ ImgWindow::HandleMouseClickCB(XPLMWindowID /* inWindowID */, int x, int y, XPLMM
 {
     auto *thisWindow = reinterpret_cast<ImgWindow *>(inRefcon);
 
-    // If this is an overlay window that cannot be moved, ignore mouse clicks.
+    // Immovable FlightOverlay windows pass clicks straight through unless the caller
+    // registered selective interactive hit rects (or a prior down-click was captured).
     if (thisWindow->mPreferredLayer == xplm_WindowLayerFlightOverlay &&
         !thisWindow->bCanMove)
-        return 0;    // (ignore mouse clicks in this case)
+    {
+        if (inMouse == xplm_MouseDown) {
+            if (thisWindow->mOverlayHitRects.empty()) {
+                return 0;
+            }
+            float localX = -FLT_MAX, localY = -FLT_MAX;
+            thisWindow->translateToImguiSpace(x, y, localX, localY);
+            if (!thisWindow->IsPointInOverlayHitRects(localX, localY)) {
+                return 0;
+            }
+            thisWindow->mOverlayPointerCaptured[0] = true;
+        } else {
+            if (!thisWindow->mOverlayPointerCaptured[0]) {
+                return 0;
+            }
+            if (inMouse == xplm_MouseUp) {
+                thisWindow->mOverlayPointerCaptured[0] = false;
+            }
+        }
+    }
 
     return thisWindow->HandleMouseClickGeneric(x, y, inMouse, 0);
 }
@@ -3006,9 +3055,15 @@ ImgWindow::HandleCursorFuncCB(
 {
     auto *thisWindow = reinterpret_cast<ImgWindow *>(inRefcon);
 
-    // If this is an overlay window that cannot be moved, ignore mouse cursor changes.
-    if (thisWindow->mPreferredLayer == xplm_WindowLayerFlightOverlay && !thisWindow->bCanMove)
-        return xplm_CursorDefault;  // (ignore for immovable overlays)
+    // Immovable FlightOverlay windows pass cursor events through unless the pointer
+    // falls inside a registered interactive hit rect (or an active drag is captured).
+    const bool isImmovableOverlay = (thisWindow->mPreferredLayer == xplm_WindowLayerFlightOverlay &&
+                                     !thisWindow->bCanMove);
+    if (isImmovableOverlay && thisWindow->mOverlayHitRects.empty() &&
+        !thisWindow->mOverlayPointerCaptured[0] && !thisWindow->mOverlayPointerCaptured[1])
+    {
+        return xplm_CursorDefault;  // (fast-path ignore for passive immovable overlays)
+    }
 
     ImGui::SetCurrentContext(thisWindow->mImGuiContext);
     ImGuiIO& io = ImGui::GetIO();
@@ -3020,6 +3075,9 @@ ImgWindow::HandleCursorFuncCB(
     const bool isAppForeground = IsHostAppForeground();
     if (!isAppForeground && !thisWindow->bAllowBackgroundHover) {
         thisWindow->ResetVrCursorWatchdog(false);
+        thisWindow->mOverlayHoverWasInside   = false;
+        thisWindow->mOverlayCursorSeenFrame  = false;
+        thisWindow->mOverlayCursorMissFrames = 0;
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -3035,6 +3093,30 @@ ImgWindow::HandleCursorFuncCB(
     thisWindow->translateToImguiSpace(x, y, outX, outY);
 
     const bool isActiveDrag = thisWindow->IsActiveImGuiMouseDrag();
+
+    if (isImmovableOverlay) {
+        const bool inHitRect = thisWindow->IsPointInOverlayHitRects(outX, outY);
+        const bool captured  = isActiveDrag || thisWindow->mOverlayPointerCaptured[0] || thisWindow->mOverlayPointerCaptured[1];
+        if (!inHitRect && !captured) {
+            if (thisWindow->mOverlayHoverWasInside) {
+                thisWindow->mOverlayHoverWasInside   = false;
+                thisWindow->mOverlayCursorSeenFrame  = false;
+                thisWindow->mOverlayCursorMissFrames = 0;
+                if (thisWindow->bUseImgCursors) {
+                    io.MouseDrawCursor = false;
+                }
+#ifdef IMGUI_V190_REFACTOR
+                io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#else
+                io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
+            }
+            return xplm_CursorDefault;
+        }
+        thisWindow->mOverlayHoverWasInside   = true;
+        thisWindow->mOverlayCursorSeenFrame  = true;
+        thisWindow->mOverlayCursorMissFrames = 0;
+    }
 
     // If coordinates fall outside the window's client bounds, release cursor (and invalidate
     // hover unless an ImGui widget drag is actively held outside the window).
@@ -3104,10 +3186,26 @@ ImgWindow::HandleMouseWheelFuncCB(
 {
     auto *thisWindow = reinterpret_cast<ImgWindow *>(inRefcon);
 
-    // If this is an overlay window that cannot be moved, ignore mouse wheel events.
+    // Immovable FlightOverlay windows pass mouse-wheel events straight through unless
+    // the pointer is inside a registered interactive hit rect (or actively captured).
     if (thisWindow->mPreferredLayer == xplm_WindowLayerFlightOverlay &&
         !thisWindow->bCanMove)
-        return 0;  // (ignore mouse-wheel for immovable overlays)
+    {
+        if (thisWindow->mOverlayHitRects.empty() &&
+            !thisWindow->mOverlayPointerCaptured[0] &&
+            !thisWindow->mOverlayPointerCaptured[1])
+        {
+            return 0;  // (fast-path ignore for passive immovable overlays)
+        }
+        float localX = -FLT_MAX, localY = -FLT_MAX;
+        thisWindow->translateToImguiSpace(x, y, localX, localY);
+        if (!thisWindow->IsPointInOverlayHitRects(localX, localY) &&
+            !thisWindow->mOverlayPointerCaptured[0] &&
+            !thisWindow->mOverlayPointerCaptured[1])
+        {
+            return 0;
+        }
+    }
     
     ImGui::SetCurrentContext(thisWindow->mImGuiContext);
     ImGuiIO& io = ImGui::GetIO();
@@ -3169,11 +3267,30 @@ ImgWindow::HandleRightClickFuncCB(XPLMWindowID /* inWindowID */, int x, int y, X
 {
     auto *thisWindow = reinterpret_cast<ImgWindow *>(inRefcon);
     
-    // If this is an overlay window that cannot be moved, ignore right-clicks altogether.
-    //FIXME: is this the right thing to do?  We could allow right-clicks for context menus, but not allow dragging...
+    // Immovable FlightOverlay windows pass right-clicks straight through unless the
+    // pointer is inside a registered interactive hit rect (or a right-click was captured).
     if (thisWindow->mPreferredLayer == xplm_WindowLayerFlightOverlay &&
         !thisWindow->bCanMove)
-        return 0;   // (always ignore right-clicks for overlay layers)
+    {
+        if (inMouse == xplm_MouseDown) {
+            if (thisWindow->mOverlayHitRects.empty()) {
+                return 0;
+            }
+            float localX = -FLT_MAX, localY = -FLT_MAX;
+            thisWindow->translateToImguiSpace(x, y, localX, localY);
+            if (!thisWindow->IsPointInOverlayHitRects(localX, localY)) {
+                return 0;
+            }
+            thisWindow->mOverlayPointerCaptured[1] = true;
+        } else {
+            if (!thisWindow->mOverlayPointerCaptured[1]) {
+                return 0;
+            }
+            if (inMouse == xplm_MouseUp) {
+                thisWindow->mOverlayPointerCaptured[1] = false;
+            }
+        }
+    }
     
     return thisWindow->HandleMouseClickGeneric(x, y, inMouse, 1);
 }
@@ -3203,6 +3320,10 @@ ImgWindow::SetVisible(bool inIsVisible)
     } else {
         // Invalidate mouse cursor and position when hiding window
         mMouseBtnDown[0] = mMouseBtnDown[1] = false;
+        mOverlayPointerCaptured[0] = mOverlayPointerCaptured[1] = false;
+        mOverlayHoverWasInside   = false;
+        mOverlayCursorSeenFrame  = false;
+        mOverlayCursorMissFrames = 0;
         ResetVrCursorWatchdog(false);
         ResetVrWheelGate();
         ImGuiContext* prevContext = ImGui::GetCurrentContext();
@@ -3329,6 +3450,56 @@ void
 ImgWindow::ClearWindowDragArea ()
 {
     dragLeft = dragTop = dragRight = dragBottom = -1;
+}
+
+void
+ImgWindow::SetOverlayInteractiveHitRects(const std::vector<OverlayHitRect>& rects)
+{
+    mOverlayHitRects = rects;
+    if (mOverlayHitRects.empty() && mOverlayHoverWasInside) {
+        mOverlayHoverWasInside   = false;
+        mOverlayCursorSeenFrame  = false;
+        mOverlayCursorMissFrames = 0;
+        if (mImGuiContext) {
+            ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+            ImGui::SetCurrentContext(mImGuiContext);
+            ImGuiIO& io = ImGui::GetIO();
+            if (bUseImgCursors) {
+                io.MouseDrawCursor = false;
+            }
+#ifdef IMGUI_V190_REFACTOR
+            io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+#else
+            io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
+#endif
+            ImGui::SetCurrentContext(prevCtx);
+        }
+    }
+}
+
+void
+ImgWindow::ClearOverlayInteractiveHitRects()
+{
+    if (!mOverlayHitRects.empty() || mOverlayHoverWasInside) {
+        SetOverlayInteractiveHitRects(std::vector<OverlayHitRect>{});
+    }
+}
+
+bool
+ImgWindow::IsPointInOverlayHitRects(float localX, float localY) const
+{
+    if (localX == -FLT_MAX || localY == -FLT_MAX) {
+        return false;
+    }
+    for (const OverlayHitRect& r : mOverlayHitRects) {
+        if (r.x1 > r.x0 && r.y1 > r.y0 &&
+            localX >= r.x0 && localX <= r.x1 &&
+            localY >= r.y0 && localY <= r.y1)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool

@@ -37,8 +37,8 @@
 
 // Version format: MmmPP (Major, 2-digit Minor, 2-digit Patch)
 // e.g., v2.0.0 becomes 20000. v1.12.3 becomes 11203.
-#define IMGWINDOW_VERSION       "2.7.2"
-#define IMGWINDOW_VERSION_NUM   20702
+#define IMGWINDOW_VERSION       "2.8.0"
+#define IMGWINDOW_VERSION_NUM   20800
 
 #include "SystemGL.h"
 
@@ -95,6 +95,16 @@ enum class WindowSanitizeMode {
     None,              // O.G. style: Do not touch coordinates, leave exactly as passed
     KeepVisibleMargin, // "Poor-Man's Docking": If partially off-screen, keep at least N boxels visible; if 100% lost, snap to center
     SnapToCenter       // Strict: If lost or off-screen, forcibly re-center on the primary monitor
+};
+
+/** Axis-aligned interactive hit rectangle in local ImGui top-left coordinates
+ *  for selective click-through on immovable xplm_WindowLayerFlightOverlay windows.
+ *  Coordinates are relative to the window's top-left corner (+X right, +Y down). */
+struct OverlayHitRect {
+    float x0 = 0.0f;
+    float y0 = 0.0f;
+    float x1 = 0.0f;
+    float y1 = 0.0f;
 };
 
 /** WindowAnchor defines a normalized pivot point inside a window's bounding box
@@ -550,6 +560,17 @@ public:
      * @param y Vertical position in ImGui coordinates
      */
     bool IsInsideWindowDragArea (int x, int y) const;
+
+    /** Opt-in selective click-through hit rects for immovable FlightOverlay windows.
+     *  When empty (default), immovable xplm_WindowLayerFlightOverlay windows pass
+     *  100% of clicks, right-clicks, wheel events, and cursor updates straight
+     *  through to the simulator. When non-empty, input inside any rect (or during
+     *  an active drag started inside a rect) is routed to ImGui while all other
+     *  pixels remain transparent click-through. */
+    void SetOverlayInteractiveHitRects(const std::vector<OverlayHitRect>& rects);
+    void ClearOverlayInteractiveHitRects();
+    bool HasOverlayInteractiveHitRects() const { return !mOverlayHitRects.empty(); }
+    bool IsPointInOverlayHitRects(float localX, float localY) const;
     
 #ifdef IMGUI_V192_REFACTOR
     [[deprecated("SafeDeleteTexture is obsolete in Phase 6 Redux. X-Plane 12.4.4b3+ permits synchronous destruction. Please migrate to the new unified DeleteTexture() method.")]]
@@ -1077,6 +1098,13 @@ private:
     /** True while an ImGui mouse button drag (not window self-resize) is active */
     bool  mMouseBtnDown[2]           = { false, false };
     bool  IsActiveImGuiMouseDrag() const { return (mMouseBtnDown[0] || mMouseBtnDown[1]) && !dragWhat.isResize(); }
+
+    /** Selective click-through hit rects & capture state for immovable FlightOverlay windows */
+    std::vector<OverlayHitRect> mOverlayHitRects;
+    bool  mOverlayPointerCaptured[2] = { false, false };
+    bool  mOverlayHoverWasInside     = false;
+    bool  mOverlayCursorSeenFrame    = false;
+    int   mOverlayCursorMissFrames   = 0;
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;
