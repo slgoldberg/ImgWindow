@@ -52,6 +52,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -155,6 +156,64 @@ public:
     void SetAvoidTopMenuBar(bool enable) { mAvoidTopMenuBar = enable; }
     bool GetAvoidTopMenuBar() const      { return mAvoidTopMenuBar; }
 
+    /** Controls whether users can right-drag live 2D toasts anywhere on screen
+     *  to reposition them (default: true). Left-click on the card body still
+     *  triggers Consume() cleanly without accidental drags. */
+    void SetAllowRightDragMove(bool enable) { mAllowRightDragMove = enable; }
+    bool GetAllowRightDragMove() const      { return mAllowRightDragMove; }
+
+    /** Controls whether live 2D toasts display a delineated top-center left-drag
+     *  grip handle (when supported by ImGee's ToastManager, default: true). */
+    void SetAllowLeftDragHandle(bool enable) {
+        mAllowLeftDragHandle = enable;
+        if (!enable && !mPlacementPreview) {
+            ClearWindowDragArea();
+        }
+    }
+    bool GetAllowLeftDragHandle() const { return mAllowLeftDragHandle; }
+
+    /** Returns true if the user has dragged/parked the toast to a custom 2D position. */
+    bool HasUserPlacedPosition() const { return mHasUserPlaced2D; }
+
+    /** Retrieves the user's parked 2D anchor-pivot coordinates (in global XPLM boxels)
+     *  for persistence across plugin sessions. Returns false if still using the
+     *  default screen anchor. */
+    bool GetUserPlacedPosition(int& outAnchorX, int& outAnchorY) const {
+        if (!mHasUserPlaced2D) return false;
+        outAnchorX = mUserPlacedAnchorX;
+        outAnchorY = mUserPlacedAnchorY;
+        return true;
+    }
+
+    /** Restores a persisted 2D anchor-pivot position (global XPLM boxels) so future
+     *  alerts open at the user's preferred screen location (clamped safely on-screen). */
+    void SetUserPlacedPosition(int anchorX, int anchorY) {
+        mUserPlacedAnchorX = anchorX;
+        mUserPlacedAnchorY = anchorY;
+        mHasUserPlaced2D   = true;
+        if (!IsInVR() && !IsPoppedOut()) {
+            int curW = (mLastWrapW > 0) ? mLastWrapW : 320;
+            int curH = (mLastWrapH > 0) ? mLastWrapH : 72;
+            PositionAtUserAnchor(curW, curH);
+        }
+    }
+
+    /** Clears any user-dragged 2D position and snaps back to the configured screen anchor. */
+    void ResetToScreenAnchor() {
+        mHasUserPlaced2D = false;
+        if (!IsInVR() && !IsPoppedOut()) {
+            int curW = (mLastWrapW > 0) ? mLastWrapW : 320;
+            int curH = (mLastWrapH > 0) ? mLastWrapH : 72;
+            PositionAtScreenAnchor(curW, curH);
+        }
+    }
+
+    /** Optional callback invoked whenever the user finishes dragging the 2D toast
+     *  to a new parked position (receives global XPLM anchorX, anchorY). */
+    void SetOnPositionChangedCallback(std::function<void(int, int)> cb) {
+        mOnPositionChanged = std::move(cb);
+    }
+
     /** Controls VR persistent-idle behavior (RFC Section 7.1 Option A, default: true).
      *  When true, once shown in VR the window stays visible emitting 0 draw calls
      *  when idle so X-Plane does not reset its user-placed 3D VR pose on the next alert. */
@@ -248,8 +307,12 @@ public:
 
 protected:
     void onMoveEnd(bool committed) override {
-        if (committed && mPlacementPreview && !IsInVR() && !IsPoppedOut()) {
+        if (committed && !IsInVR() && !IsPoppedOut()) {
             mHasUserPlaced2D = true;
+            CaptureUserPlacedAnchorPos();
+            if (mOnPositionChanged) {
+                mOnPositionChanged(mUserPlacedAnchorX, mUserPlacedAnchorY);
+            }
         }
     }
 
@@ -257,16 +320,21 @@ protected:
         ImGuiIO& io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.LogFilename = nullptr;
-        return static_cast<ImGuiWindowFlags_>(
+        ImGuiWindowFlags flags =
             ImGuiWindowFlags_NoDecoration |
             ImGuiWindowFlags_NoBackground |
-            ImGuiWindowFlags_NoMove |
             ImGuiWindowFlags_NoNav |
             ImGuiWindowFlags_NoScrollbar |
             ImGuiWindowFlags_NoScrollWithMouse |
             ImGuiWindowFlags_NoSavedSettings |
             ImGuiWindowFlags_NoFocusOnAppearing |
-            ImGuiWindowFlags_NoBringToFrontOnFocus);
+            ImGuiWindowFlags_NoBringToFrontOnFocus;
+        // Allow right-drag repositioning of live 2D toasts unless explicitly disabled
+        // (left-click Consume() remains protected by ClearWindowDragArea() / grip-only rect).
+        if (!mAllowRightDragMove && !mPlacementPreview) {
+            flags |= ImGuiWindowFlags_NoMove;
+        }
+        return static_cast<ImGuiWindowFlags_>(flags);
     }
 
     void buildInterface() override {
@@ -279,13 +347,36 @@ protected:
 
         ImGui::ToastManager& mgr = GetManager();
         if (!mgr.HasActive(now)) {
+            ClearWindowDragArea();
             if (!IsInVR() || !mVrPersistentIdle) {
                 SetVisible(false);
             }
             return; // 0 vertices / 0 Panel Graphics draw calls when idle
         }
 
-        const ImVec2 measured = mgr.Render(mConfig, now, nullptr);
+        ImGui::ToastConfig renderCfg = mConfig;
+#if defined(IMGEE_TOAST_DRAG_HANDLE_DEFINED)
+        const bool wantLeftGrip = mAllowLeftDragHandle && !IsInVR() && !IsPoppedOut();
+        renderCfg.show_drag_handle = wantLeftGrip;
+#endif
+
+        const ImVec2 measured = mgr.Render(renderCfg, now, nullptr);
+#if defined(IMGEE_TOAST_DRAG_HANDLE_DEFINED)
+        if (wantLeftGrip) {
+            const ImVec4 grip = mgr.GetLastDragHandleRect();
+            if (grip.z > grip.x && grip.w > grip.y) {
+                SetWindowDragArea(
+                    static_cast<int>(std::floor(grip.x)),
+                    static_cast<int>(std::floor(grip.y)),
+                    static_cast<int>(std::ceil(grip.z)),
+                    static_cast<int>(std::ceil(grip.w)));
+            } else {
+                ClearWindowDragArea();
+            }
+        } else {
+            ClearWindowDragArea();
+        }
+#endif
         if (measured.x > 1.0f && measured.y > 1.0f) {
             ShrinkWrapToMeasured(measured);
         }
@@ -293,6 +384,7 @@ protected:
         // If Dismiss/Consume or TTL expiry cleared the final toast during Render(),
         // hide cleanly on 2D immediately so no empty frame lingers.
         if (!mgr.HasActive(now) && (!IsInVR() || !mVrPersistentIdle)) {
+            ClearWindowDragArea();
             SetVisible(false);
         }
     }
@@ -339,12 +431,41 @@ private:
         SetWindowGeometry(left, top, left + w, top - h);
     }
 
+    void CaptureUserPlacedAnchorPos() {
+        int l = 0, t = 0, r = 0, b = 0;
+        GetWindowGeometry(l, t, r, b);
+        const int w = (r > l) ? (r - l) : 320;
+        const int h = (t > b) ? (t - b) : 72;
+        mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+        mUserPlacedAnchorY = t - static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mScreenAnchor.y)));
+    }
+
+    void PositionAtUserAnchor(int w, int h) {
+        int left = mUserPlacedAnchorX - static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+        int top  = mUserPlacedAnchorY + static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mScreenAnchor.y)));
+
+        // Keep user-placed toast safely visible inside screen bounds (multi-monitor aware).
+        int scrL = 0, scrT = 1080, scrR = 1920, scrB = 0;
+        XPLMGetScreenBoundsGlobal(&scrL, &scrT, &scrR, &scrB);
+        if (scrR > scrL && scrT > scrB) {
+            if (left < scrL) left = scrL;
+            if (left + w > scrR) left = (std::max)(scrL, scrR - w);
+            if (top > scrT) top = scrT;
+            if (top - h < scrB) top = (std::min)(scrT, scrB + h);
+        }
+        SetWindowGeometry(left, top, left + w, top - h);
+    }
+
     void EnsureVisibleForActiveAlert() {
         if (!GetVisible()) {
-            if (!IsInVR() && !IsPoppedOut() && !mHasUserPlaced2D) {
+            if (!IsInVR() && !IsPoppedOut()) {
                 int curW = (mLastWrapW > 0) ? mLastWrapW : static_cast<int>(std::ceil((std::max)(mConfig.min_width, 280.0f)));
                 int curH = (mLastWrapH > 0) ? mLastWrapH : 72;
-                PositionAtScreenAnchor(curW, curH);
+                if (mHasUserPlaced2D) {
+                    PositionAtUserAnchor(curW, curH);
+                } else {
+                    PositionAtScreenAnchor(curW, curH);
+                }
             }
             SetVisible(true);
         }
@@ -360,7 +481,7 @@ private:
         mLastWrapH = targetH;
         if (!IsInVR() && !IsPoppedOut()) {
             if (mHasUserPlaced2D) {
-                ResizeAnchored(targetW, targetH, false);
+                PositionAtUserAnchor(targetW, targetH);
             } else {
                 PositionAtScreenAnchor(targetW, targetH);
             }
@@ -410,14 +531,19 @@ private:
     WindowAnchor         mScreenAnchor      = WindowAnchor::TopCenter();
     int                  mMarginX           = 20;
     int                  mMarginY           = 16;
-    bool                 mAvoidTopMenuBar   = true;
-    bool                 mVrPersistentIdle  = true;
-    bool                 mHasUserPlaced2D   = false;
-    bool                 mPlacementPreview  = false;
-    int                  mLastWrapW         = 0;
-    int                  mLastWrapH         = 0;
+    bool                 mAvoidTopMenuBar    = true;
+    bool                 mAllowRightDragMove = true;
+    bool                 mAllowLeftDragHandle = true;
+    bool                 mVrPersistentIdle   = true;
+    bool                 mHasUserPlaced2D    = false;
+    int                  mUserPlacedAnchorX  = 0;
+    int                  mUserPlacedAnchorY  = 0;
+    bool                 mPlacementPreview   = false;
+    int                  mLastWrapW          = 0;
+    int                  mLastWrapH          = 0;
     std::string          mPreviewTitle;
     std::string          mPreviewBody;
+    std::function<void(int, int)> mOnPositionChanged;
 };
 
 #endif // IMGUI_TOAST_H
