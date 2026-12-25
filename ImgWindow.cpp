@@ -1794,6 +1794,15 @@ ImgWindow::TrackGeometryAndModeTransitions ()
     mHasLockedContentBaseline = true;
 
     const WindowMode curMode = GetWindowModeInternal();
+    if (mCanvasExpanded) {
+        if (curMode != WindowMode::InSim) {
+            // Leaving in-sim 2D mode while transiently expanded: restore state cleanly first.
+            CollapseTransientCanvas();
+        } else {
+            // Never let transient canvas expansion mutate locked content baselines or [Fit].
+            return;
+        }
+    }
     if (!mHasLastObservedMode) {
         mHasLastObservedMode = true;
         mLastObservedMode    = curMode;
@@ -2203,7 +2212,7 @@ ImgWindow::translateImguiToBoxel(float inX, float inY, int &outX, int &outY)
 bool
 ImgWindow::IsInSelfResizeBorder(int globalX, int globalY) const
 {
-    if (!IsInsideSim() || !bHandleWndResize) {
+    if (!IsInsideSim() || !bHandleWndResize || mCanvasExpanded) {
         return false;
     }
     return (globalX <= (mLeft + WND_RESIZE_LEFT_WIDTH) ||
@@ -2244,10 +2253,17 @@ ImgWindow::updateImgui()
     const bool inVR = IsInVR();
     if (!inVR && !IsPoppedOut() && mRight > mLeft && mTop > mBottom) {
         mHasSavedPreVrGeom = true;
-        mSavedPreVrLeft    = mLeft;
-        mSavedPreVrTop     = mTop;
-        mSavedPreVrRight   = mRight;
-        mSavedPreVrBottom  = mBottom;
+        if (mCanvasExpanded && mRestR > mRestL && mRestT > mRestB) {
+            mSavedPreVrLeft   = mRestL;
+            mSavedPreVrTop    = mRestT;
+            mSavedPreVrRight  = mRestR;
+            mSavedPreVrBottom = mRestB;
+        } else {
+            mSavedPreVrLeft   = mLeft;
+            mSavedPreVrTop    = mTop;
+            mSavedPreVrRight  = mRight;
+            mSavedPreVrBottom = mBottom;
+        }
     }
     if (inVR != mWasInVR) {
         mWasInVR = inVR;
@@ -2549,8 +2565,15 @@ ImgWindow::updateImgui()
         }
     }
 
-    ImGui::SetNextWindowPos(ImVec2((float) 0.0, (float) 0.0), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(win_width, win_height), ImGuiCond_Always);
+    if (mCanvasExpanded && mRestR > mRestL && mRestT > mRestB) {
+        const float restW = static_cast<float>(mRestR - mRestL);
+        const float restH = static_cast<float>(mRestT - mRestB);
+        ImGui::SetNextWindowPos(ImVec2(static_cast<float>(mCanvasPadLeft), static_cast<float>(mCanvasPadTop)), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(restW, restH), ImGuiCond_Always);
+    } else {
+        ImGui::SetNextWindowPos(ImVec2((float) 0.0, (float) 0.0), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(win_width, win_height), ImGuiCond_Always);
+    }
 
     // ...and construct the window, detecting whether the window flags allow moving via right-drag.
     ImGuiWindowFlags_ userFlags = beforeBegin();
@@ -2781,6 +2804,27 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             break;
 
         case xplm_MouseDown:
+            // Phase-2 Transient Canvas Outer-Margin Dismissal (RFC Section 3.7):
+            // A click in the invisible outer margin (outside both the resting widget
+            // and any open ImGui popup/tooltip) dismisses open popups, collapses back
+            // to the resting rect, and passes the click straight through to the sim.
+            if (mCanvasExpanded && IsInsideSim() &&
+                !IsPointInRestingCanvasRect(localPosX, localPosY) &&
+                !IsPointOverAnyTransientPopup(localPosX, localPosY))
+            {
+#ifdef IMGUI_V190_REFACTOR
+                io.AddMousePosEvent(localPosX, localPosY);
+                io.AddMouseButtonEvent(button, true);
+                io.AddMouseButtonEvent(button, false);
+#else
+                io.MousePos = ImVec2(localPosX, localPosY);
+                io.MouseDown[button] = true;
+#endif
+                onTransientCanvasOuterClick();
+                CollapseTransientCanvas();
+                return 0;
+            }
+
             bHasMouseFocus = true;
 
             // Abort any previously stranded move drag before starting a new gesture
@@ -2795,6 +2839,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 // (We allow right-dragging to move the entire window if bCanMove is true, which is set based on the ImGuiWindowFlags_NoMove flag.)
                 if (IsInsideWindowDragArea(loc_x, loc_y) || (button == 1 && bCanMove))
                 {
+                    if (mCanvasExpanded) {
+                        CollapseTransientCanvas();
+                        // Refresh cached mLeft/mTop/mRight/mBottom to resting geometry
+                        // so subsequent drag deltas move the resting strip cleanly.
+                        XPLMGetWindowGeometry(mWindowID, &mLeft, &mTop, &mRight, &mBottom);
+                    }
                     dragWhat.wnd = true;
                 }
                 // Do we need to handle window resize?
@@ -3342,6 +3392,9 @@ ImgWindow::SetVisible(bool inIsVisible)
             return;
         }
     } else {
+        if (mCanvasExpanded) {
+            CollapseTransientCanvas();
+        }
         // Invalidate mouse cursor and position when hiding window
         mMouseBtnDown[0] = mMouseBtnDown[1] = false;
         mOverlayPointerCaptured[0] = mOverlayPointerCaptured[1] = false;
@@ -3555,11 +3608,181 @@ ImgWindow::IsInsideWindowDragArea (int x, int y) const
     // is a drag area defined in the first place?
     if (!HasWindowDragArea())
         return false;
-    
+
+    // Phase-2 RFC Section 3.7 Invariant: map drag area to the resting strip's
+    // local offset inside a transiently expanded canvas (never (0, 0) of outer margin).
+    const int effX = mCanvasExpanded ? (x - mCanvasPadLeft) : x;
+    const int effY = mCanvasExpanded ? (y - mCanvasPadTop)  : y;
+
     // inside the defined drag area?
     return
-        dragLeft <= x && x <= dragRight &&
-        dragTop  <= y && y <= dragBottom;
+        dragLeft <= effX && effX <= dragRight &&
+        dragTop  <= effY && effY <= dragBottom;
+}
+
+bool
+ImgWindow::RequestTransientCanvasExpansion(int padLeft, int padTop, int padRight, int padBottom)
+{
+    if (!mWindowID || !IsInsideSim() || mPreferredLayer == xplm_WindowLayerFlightOverlay) {
+        return false;
+    }
+
+    const int reqL = (padLeft   > 0) ? padLeft   : 0;
+    const int reqT = (padTop    > 0) ? padTop    : 0;
+    const int reqR = (padRight  > 0) ? padRight  : 0;
+    const int reqB = (padBottom > 0) ? padBottom : 0;
+
+    if (reqL == 0 && reqT == 0 && reqR == 0 && reqB == 0) {
+        CollapseTransientCanvas();
+        return false;
+    }
+
+    // Capture resting geometry once on initial expansion; subsequent pad updates
+    // re-anchor around the exact saved resting rect with zero cumulative drift.
+    if (!mCanvasExpanded) {
+        XPLMGetWindowGeometry(mWindowID, &mRestL, &mRestT, &mRestR, &mRestB);
+        if (mRestR <= mRestL || mRestT <= mRestB) {
+            return false;
+        }
+    }
+
+    // Clamp expansion cleanly to global screen bounds so XPLM never clips or shoves us.
+    int scrL = 0, scrT = 0, scrR = 0, scrB = 0;
+    XPLMGetScreenBoundsGlobal(&scrL, &scrT, &scrR, &scrB);
+    int effL = reqL, effT = reqT, effR = reqR, effB = reqB;
+    if (scrR > scrL && scrT > scrB) {
+        int maxTopBound = scrT;
+        int monL = 0, monT = 0, monR = 0, monB = 0;
+        GetMainMonitorBoundsGlobal(&monL, &monT, &monR, &monB);
+        if (monR > monL && monT > monB &&
+            mRestL >= monL && mRestR <= monR && mRestB >= monB && mRestT <= monT)
+        {
+            const int barH = GetTopMenuBarMargin();
+            if (barH > 0) {
+                maxTopBound = (std::min)(maxTopBound, monT - barH);
+            }
+        }
+        effL = (std::min)(effL, (std::max)(0, mRestL - scrL));
+        effR = (std::min)(effR, (std::max)(0, scrR - mRestR));
+        effT = (std::min)(effT, (std::max)(0, maxTopBound - mRestT));
+        effB = (std::min)(effB, (std::max)(0, mRestB - scrB));
+    }
+
+    if (effL == 0 && effT == 0 && effR == 0 && effB == 0) {
+        CollapseTransientCanvas();
+        return false;
+    }
+
+    if (mCanvasExpanded &&
+        effL == mCanvasPadLeft && effT == mCanvasPadTop &&
+        effR == mCanvasPadRight && effB == mCanvasPadBottom)
+    {
+        return true;
+    }
+
+    const int expL = mRestL - effL;
+    const int expT = mRestT + effT;
+    const int expR = mRestR + effR;
+    const int expB = mRestB - effB;
+    const int expW = expR - expL;
+    const int expH = expT - expB;
+
+    mCanvasExpanded  = true;
+    mCanvasPadLeft   = effL;
+    mCanvasPadTop    = effT;
+    mCanvasPadRight  = effR;
+    mCanvasPadBottom = effB;
+
+    // Temporarily widen XPLM resizing limits (without mutating ImgWindow::maxWidth/maxHeight)
+    // so fixed-size widgets / 1-line strips can expand transiently without XPLM clamping.
+    const int tempMaxW = (maxWidth  > 0 && maxWidth  < expW) ? expW : maxWidth;
+    const int tempMaxH = (maxHeight > 0 && maxHeight < expH) ? expH : maxHeight;
+    XPLMSetWindowResizingLimits(mWindowID, minWidth, minHeight, tempMaxW, tempMaxH);
+    XPLMSetWindowGeometry(mWindowID, expL, expT, expR, expB);
+    return true;
+}
+
+void
+ImgWindow::CollapseTransientCanvas()
+{
+    if (!mCanvasExpanded) {
+        return;
+    }
+    const int restL = mRestL;
+    const int restT = mRestT;
+    const int restR = mRestR;
+    const int restB = mRestB;
+
+    mCanvasExpanded  = false;
+    mCanvasPadLeft   = 0;
+    mCanvasPadTop    = 0;
+    mCanvasPadRight  = 0;
+    mCanvasPadBottom = 0;
+
+    if (mWindowID) {
+        XPLMSetWindowResizingLimits(mWindowID, minWidth, minHeight, maxWidth, maxHeight);
+        if (IsInsideSim() && restR > restL && restT > restB) {
+            XPLMSetWindowGeometry(mWindowID, restL, restT, restR, restB);
+            SyncLastAppliedGeometry(2);
+        }
+    }
+}
+
+void
+ImgWindow::GetRestingWindowGeometry(int& left, int& top, int& right, int& bottom) const
+{
+    if (mCanvasExpanded && mRestR > mRestL && mRestT > mRestB) {
+        left   = mRestL;
+        top    = mRestT;
+        right  = mRestR;
+        bottom = mRestB;
+        return;
+    }
+    GetWindowGeometry(left, top, right, bottom);
+}
+
+bool
+ImgWindow::IsPointInRestingCanvasRect(float localX, float localY) const
+{
+    if (localX == -FLT_MAX || localY == -FLT_MAX) {
+        return false;
+    }
+    if (!mCanvasExpanded) {
+        return true;
+    }
+    const float restW = static_cast<float>((std::max)(0, mRestR - mRestL));
+    const float restH = static_cast<float>((std::max)(0, mRestT - mRestB));
+    const float x0 = static_cast<float>(mCanvasPadLeft);
+    const float y0 = static_cast<float>(mCanvasPadTop);
+    return (localX >= x0 && localX <= x0 + restW &&
+            localY >= y0 && localY <= y0 + restH);
+}
+
+bool
+ImgWindow::IsPointOverAnyTransientPopup(float localX, float localY) const
+{
+    if (localX == -FLT_MAX || localY == -FLT_MAX || !mImGuiContext) {
+        return false;
+    }
+#ifdef IMGUI_V190_REFACTOR
+    const ImVec2 pt(localX, localY);
+    for (int i = 0; i < mImGuiContext->Windows.Size; ++i) {
+        const ImGuiWindow* w = mImGuiContext->Windows[i];
+        if (!w || !w->Active || w->Hidden) {
+            continue;
+        }
+        // Skip the root host window itself (checked separately via IsPointInRestingCanvasRect)
+        if (w->Name && mWindowTitle == w->Name) {
+            continue;
+        }
+        if (w->Rect().Contains(pt)) {
+            return true;
+        }
+    }
+    return false;
+#else
+    return ImGui::GetIO().WantCaptureMouse;
+#endif
 }
 
 
@@ -3604,6 +3827,9 @@ ImgWindow::DeferPositioningMode(XPLMWindowPositioningMode inPosMode, int inMonit
 {
     if (!mWindowID) {
         return;
+    }
+    if (mCanvasExpanded) {
+        CollapseTransientCanvas();
     }
 
     // No-op if already in the requested positioning mode (and cancel any earlier

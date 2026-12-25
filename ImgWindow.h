@@ -108,6 +108,23 @@ struct OverlayHitRect {
     float y1 = 0.0f;
 };
 
+/** Padding (in boxels) for Phase-2 Transient Transparent Canvas Expansion.
+ *  Temporarily enlarges an in-sim 2D XPLM window around its pixel-stationary
+ *  resting rect so popups, dropdown menus, and rich tooltips can overflow past
+ *  compact widgets / 1-line strips without clipping or mutating saved baselines. */
+struct TransientCanvasPadding {
+    int left   = 0;
+    int top    = 0;
+    int right  = 0;
+    int bottom = 0;
+
+    bool IsEmpty() const { return left <= 0 && top <= 0 && right <= 0 && bottom <= 0; }
+    bool operator==(const TransientCanvasPadding& o) const {
+        return left == o.left && top == o.top && right == o.right && bottom == o.bottom;
+    }
+    bool operator!=(const TransientCanvasPadding& o) const { return !(*this == o); }
+};
+
 /** WindowAnchor defines a normalized pivot point inside a window's bounding box
  *  kept stationary during programmatic resizes and zoom scaling.
  *  x: 0.0 = Left edge, 0.5 = Horizontal center, 1.0 = Right edge.
@@ -572,6 +589,31 @@ public:
     void ClearOverlayInteractiveHitRects();
     bool HasOverlayInteractiveHitRects() const { return !mOverlayHitRects.empty(); }
     bool IsPointInOverlayHitRects(float localX, float localY) const;
+
+    /** Phase-2 Transient Transparent Canvas Expansion (RFC Rev 3.1 Section 3.7).
+     *  In-sim 2D only (clean no-op in VR / Pop-Out / FlightOverlay). Expands the
+     *  XPLM window rect by up to (padLeft, padTop, padRight, padBottom) boxels
+     *  (clamped to screen bounds) while keeping the visible ImGui root window
+     *  pixel-stationary at its resting rect, offsetting SetWindowDragArea()
+     *  automatically, protecting locked baselines, and collapsing cleanly on
+     *  CollapseTransientCanvas(), mode change, drag, hide, or outer-margin click. */
+    bool RequestTransientCanvasExpansion(int padLeft, int padTop, int padRight, int padBottom);
+    bool RequestTransientCanvasExpansion(const TransientCanvasPadding& pad) {
+        return RequestTransientCanvasExpansion(pad.left, pad.top, pad.right, pad.bottom);
+    }
+    void CollapseTransientCanvas();
+    bool IsTransientCanvasExpanded() const { return mCanvasExpanded; }
+    TransientCanvasPadding GetTransientCanvasPadding() const {
+        return TransientCanvasPadding{ mCanvasPadLeft, mCanvasPadTop, mCanvasPadRight, mCanvasPadBottom };
+    }
+    /** Returns the un-expanded resting window geometry when transiently expanded,
+     *  or the live GetWindowGeometry() otherwise. Safe to use for persistence. */
+    void GetRestingWindowGeometry(int& left, int& top, int& right, int& bottom) const;
+    /** Local ImGui offset (padLeft, padTop) of the resting window inside the active canvas. */
+    ImVec2 GetRestingContentOffset() const {
+        return mCanvasExpanded ? ImVec2(static_cast<float>(mCanvasPadLeft), static_cast<float>(mCanvasPadTop))
+                               : ImVec2(0.0f, 0.0f);
+    }
     
 #ifdef IMGUI_V192_REFACTOR
     [[deprecated("SafeDeleteTexture is obsolete in Phase 6 Redux. X-Plane 12.4.4b3+ permits synchronous destruction. Please migrate to the new unified DeleteTexture() method.")]]
@@ -849,6 +891,11 @@ protected:
     virtual void onMoveStart() {}
     virtual void onMoveDrag() {}
     virtual void onMoveEnd(bool /*committed*/) {}
+
+    /** Invoked when the user clicks in the transparent outer margin of a transiently
+     *  expanded canvas (outside both the resting widget and any open ImGui popup/window).
+     *  ImgWindow automatically collapses the transient canvas and passes the click through. */
+    virtual void onTransientCanvasOuterClick() {}
     
     /** A hook called right before ImGui::Begin in case you want to set up something
      * before interface building begins
@@ -1119,6 +1166,20 @@ private:
     bool  mUnfocusedHoverActive      = false;
     bool  mUnfocusedCursorSeenFrame  = false;
     int   mUnfocusedCursorMissFrames = 0;
+
+    /** Phase-2 Transient Transparent Canvas Expansion state (in-sim 2D only) */
+    bool  mCanvasExpanded            = false;
+    int   mRestL                     = 0;
+    int   mRestT                     = 0;
+    int   mRestR                     = 0;
+    int   mRestB                     = 0;
+    int   mCanvasPadLeft             = 0;
+    int   mCanvasPadTop              = 0;
+    int   mCanvasPadRight            = 0;
+    int   mCanvasPadBottom           = 0;
+
+    bool IsPointInRestingCanvasRect(float localX, float localY) const;
+    bool IsPointOverAnyTransientPopup(float localX, float localY) const;
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;
