@@ -83,6 +83,9 @@ public:
         SetWindowTitle(debugTitle);
         SetWindowAnchor(anchor);
         SetWindowResizingLimits(160, 36, 960, 720);
+        // Allow occlusion-safe hover-to-pause even while another floating settings
+        // window has focus (gated strictly by X-Plane's HandleCursorFuncCB).
+        SetAllowUnfocusedHover(true);
         // Toast windows are not user-draggable during normal alerts so clicking
         // the toast body triggers Consume() cleanly without accidental drags.
         ClearWindowDragArea();
@@ -252,6 +255,9 @@ public:
         const uint64_t id = GetManager().Post(std::move(req), now);
         if (id != 0) {
             EnsureVisibleForActiveAlert();
+            if (!IsInVR()) {
+                BringWindowToFront();
+            }
         }
         return id;
     }

@@ -672,6 +672,14 @@ public:
     void SetAllowBackgroundHover(bool enable) { bAllowBackgroundHover = enable; }
     bool GetAllowBackgroundHover() const { return bAllowBackgroundHover; }
 
+    /** Opt-in occlusion-safe hover tracking while this floating window is visible
+     *  on screen but does NOT have front-window focus (e.g. toast/alert windows
+     *  that pause their TTL on hover while another settings window has focus).
+     *  Gated strictly by X-Plane's HandleCursorFuncCB (which only fires for the
+     *  visible, un-occluded window under the cursor) with a 2-frame expiry. */
+    void SetAllowUnfocusedHover(bool enable) { bAllowUnfocusedHover = enable; }
+    bool GetAllowUnfocusedHover() const { return bAllowUnfocusedHover; }
+
     /** Queries the live physical modifier key state as an XPLMKeyFlags bitfield
      *  (xplm_ShiftFlag, xplm_OptionAltFlag, xplm_ControlFlag, and CapsLock bit 0x20).
      *  Uses XPLMGetModifierKeys() natively via runtime symbol lookup on X-Plane 12.4.4+
@@ -1107,6 +1115,11 @@ private:
     bool  mOverlayCursorSeenFrame    = false;
     int   mOverlayCursorMissFrames   = 0;
 
+    /** Occlusion-safe HandleCursorFuncCB latch for opt-in unfocused floating window hover */
+    bool  mUnfocusedHoverActive      = false;
+    bool  mUnfocusedCursorSeenFrame  = false;
+    int   mUnfocusedCursorMissFrames = 0;
+
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;
 
@@ -1119,6 +1132,7 @@ protected:
     bool bExplicitKeyboardFocus = false;
     bool bCaptureKeyboardOnMouseFocus = false;
     bool bAllowBackgroundHover = false;
+    bool bAllowUnfocusedHover  = false;
     bool bHasMouseFocus = false;
     float mCustomExtensionScale = 0.0f;
 

@@ -2315,9 +2315,20 @@ ImgWindow::updateImgui()
                 mOverlayCursorMissFrames = 0;
             }
         } else {
-            const bool isWindowInFront = (isAppForeground || bAllowBackgroundHover) && IsWindowInFront();
-            isMouseInside = isWindowInFront && (mouseX >= mLeft && mouseX <= mRight &&
-                                                mouseY >= mBottom && mouseY <= mTop);
+            const bool inFront = IsWindowInFront();
+            if (mUnfocusedCursorSeenFrame) {
+                mUnfocusedCursorSeenFrame  = false;
+                mUnfocusedCursorMissFrames = 0;
+            } else if (mUnfocusedHoverActive) {
+                if (++mUnfocusedCursorMissFrames >= 2) {
+                    mUnfocusedHoverActive      = false;
+                    mUnfocusedCursorMissFrames = 0;
+                }
+            }
+            const bool hoverAllowed = (isAppForeground || bAllowBackgroundHover) &&
+                                      (inFront || (bAllowUnfocusedHover && mUnfocusedHoverActive));
+            isMouseInside = hoverAllowed && (mouseX >= mLeft && mouseX <= mRight &&
+                                             mouseY >= mBottom && mouseY <= mTop);
             isInsideContent = isMouseInside && !IsInSelfResizeBorder(mouseX, mouseY);
         }
 
@@ -3075,9 +3086,12 @@ ImgWindow::HandleCursorFuncCB(
     const bool isAppForeground = IsHostAppForeground();
     if (!isAppForeground && !thisWindow->bAllowBackgroundHover) {
         thisWindow->ResetVrCursorWatchdog(false);
-        thisWindow->mOverlayHoverWasInside   = false;
-        thisWindow->mOverlayCursorSeenFrame  = false;
-        thisWindow->mOverlayCursorMissFrames = 0;
+        thisWindow->mOverlayHoverWasInside     = false;
+        thisWindow->mOverlayCursorSeenFrame    = false;
+        thisWindow->mOverlayCursorMissFrames   = 0;
+        thisWindow->mUnfocusedHoverActive      = false;
+        thisWindow->mUnfocusedCursorSeenFrame  = false;
+        thisWindow->mUnfocusedCursorMissFrames = 0;
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -3122,6 +3136,9 @@ ImgWindow::HandleCursorFuncCB(
     // hover unless an ImGui widget drag is actively held outside the window).
     if (outX == -FLT_MAX || outY == -FLT_MAX) {
         thisWindow->ResetVrCursorWatchdog(false);
+        thisWindow->mUnfocusedHoverActive      = false;
+        thisWindow->mUnfocusedCursorSeenFrame  = false;
+        thisWindow->mUnfocusedCursorMissFrames = 0;
         if (thisWindow->bUseImgCursors) {
             io.MouseDrawCursor = false;
         }
@@ -3143,6 +3160,9 @@ ImgWindow::HandleCursorFuncCB(
     if (!isActiveDrag && thisWindow->IsInSelfResizeBorder(x, y))
     {
         thisWindow->ResetVrCursorWatchdog(false);
+        thisWindow->mUnfocusedHoverActive      = false;
+        thisWindow->mUnfocusedCursorSeenFrame  = false;
+        thisWindow->mUnfocusedCursorMissFrames = 0;
         // Defer to XPLM's resize cursor when inside the XPLM-managed resize grab regions:
         io.MouseDrawCursor = false;
 #ifdef IMGUI_V190_REFACTOR
@@ -3155,6 +3175,10 @@ ImgWindow::HandleCursorFuncCB(
 
     if (thisWindow->IsInVR()) {
         thisWindow->ResetVrCursorWatchdog(true);
+    } else {
+        thisWindow->mUnfocusedHoverActive      = true;
+        thisWindow->mUnfocusedCursorSeenFrame  = true;
+        thisWindow->mUnfocusedCursorMissFrames = 0;
     }
 #ifdef IMGUI_V190_REFACTOR
     io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
@@ -3321,9 +3345,12 @@ ImgWindow::SetVisible(bool inIsVisible)
         // Invalidate mouse cursor and position when hiding window
         mMouseBtnDown[0] = mMouseBtnDown[1] = false;
         mOverlayPointerCaptured[0] = mOverlayPointerCaptured[1] = false;
-        mOverlayHoverWasInside   = false;
-        mOverlayCursorSeenFrame  = false;
-        mOverlayCursorMissFrames = 0;
+        mOverlayHoverWasInside     = false;
+        mOverlayCursorSeenFrame    = false;
+        mOverlayCursorMissFrames   = 0;
+        mUnfocusedHoverActive      = false;
+        mUnfocusedCursorSeenFrame  = false;
+        mUnfocusedCursorMissFrames = 0;
         ResetVrCursorWatchdog(false);
         ResetVrWheelGate();
         ImGuiContext* prevContext = ImGui::GetCurrentContext();
