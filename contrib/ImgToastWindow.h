@@ -257,12 +257,13 @@ public:
 #else
         n = std::snprintf(
             tmp, sizeof(tmp),
-            ";zoom=%.2f;max=%d;op=%d;pb=%d;gu=%d",
+            ";zoom=%.2f;max=%d;op=%d;pb=%d;gu=%d;pah=%d",
             static_cast<double>(mConfig.zoom_scale),
             mConfig.max_visible,
             mConfig.force_opaque_backdrop ? 1 : 0,
             mConfig.show_progress_bar ? 1 : 0,
-            mConfig.grow_upward ? 1 : 0);
+            mConfig.grow_upward ? 1 : 0,
+            mConfig.pause_all_on_hover ? 1 : 0);
         if (n > 0) appendStr(tmp, static_cast<size_t>(n));
 #endif
         outBuf[pos] = '\0';
@@ -345,6 +346,9 @@ public:
             } else if (keyLen == 2 && std::strncmp(tokStart, "gu", 2) == 0) {
                 int gu = 0;
                 if (std::sscanf(vbuf, "%d", &gu) == 1) { mConfig.grow_upward = (gu != 0); parsedAny = true; }
+            } else if (keyLen == 3 && std::strncmp(tokStart, "pah", 3) == 0) {
+                int pah = 1;
+                if (std::sscanf(vbuf, "%d", &pah) == 1) { mConfig.pause_all_on_hover = (pah != 0); parsedAny = true; }
             }
 #endif
         }
