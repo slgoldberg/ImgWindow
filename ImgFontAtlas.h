@@ -38,6 +38,12 @@
 #include "SystemGL.h"
 #include <imgui.h>
 
+// Enabling the turnkey embedded Standard Typography Pack implies FontAwesome 5 Solid support
+// so developers only need a single compile flag (-DIMGWINDOW_ENABLE_STANDARD_FONTS).
+#if defined(IMGWINDOW_ENABLE_STANDARD_FONTS) && !defined(IMGWINDOW_ENABLE_FONTAWESOME)
+#define IMGWINDOW_ENABLE_FONTAWESOME 1
+#endif
+
 /* ImGui version checks and refactor macros.
  * IMGUI_V190_REFACTOR defined for ImGui v1.90.0 and above (keyboard API refactor).
  * IMGUI_V192_REFACTOR defined for ImGui v1.92.0 and above (font atlas refactor).
@@ -59,6 +65,36 @@
  *
  */
 class ImgWindow;
+
+/** Configuration options for ImgFontAtlas::LoadStandardFonts*(). */
+struct StandardFontPackConfig {
+    float          baseSizePx          = 14.0f;   // Primary UI font size (Roboto Regular 400)
+    float          titleSizeDelta      = 2.0f;    // Title / BoldLarge offset (+2px -> 16px)
+    float          smallSizeDelta      = -2.0f;   // Small / caption offset (-2px -> 12px)
+    float          monoMediumSizeDelta = 1.0f;    // MonospaceMedium offset (+1px -> 15px)
+    bool           mergeFontAwesome    = true;    // Auto-merge FontAwesome 5 Solid into every face when enabled
+    float          faSizeOffset        = -2.0f;   // Optical FontAwesome size offset relative to host face
+    const ImWchar* glyphRanges         = nullptr; // nullptr = default ranges (or full on-demand on ImGui v1.92+)
+    const ImWchar* faGlyphRanges       = nullptr; // nullptr = full FA5 catalog (ICON_MIN_FA..ICON_MAX_FA)
+};
+
+/** Canonical 10-face typography suite loaded by ImgFontAtlas::LoadStandardFonts*().
+ *  Slots 0..8 match ImGee's canonical 9-slot ImFontRole layout 1-to-1; Slot 9 (`medium`)
+ *  supplies crisp Medium-500 weight for dark-on-light surfaces (Paper Light, InfoNote, StickyNote). */
+struct StandardFonts {
+    ImFont* regular         = nullptr; // Slot 0: Regular 400 (baseSizePx)
+    ImFont* title           = nullptr; // Slot 1: Medium 500 (baseSizePx + titleSizeDelta)
+    ImFont* small           = nullptr; // Slot 2: Regular 400 (baseSizePx + smallSizeDelta)
+    ImFont* bold            = nullptr; // Slot 3: Bold 700 (baseSizePx)
+    ImFont* boldLarge       = nullptr; // Slot 4: Bold 700 (baseSizePx + titleSizeDelta)
+    ImFont* monospace       = nullptr; // Slot 5: Mono Regular 400 (baseSizePx)
+    ImFont* italic          = nullptr; // Slot 6: Italic 400 (baseSizePx)
+    ImFont* monospaceMedium = nullptr; // Slot 7: Mono Medium 500 (baseSizePx + monoMediumSizeDelta)
+    ImFont* boldItalic      = nullptr; // Slot 8: Bold-Italic 700 (baseSizePx)
+    ImFont* medium          = nullptr; // Slot 9: Medium 500 (baseSizePx -- crisp dark-on-light stems)
+
+    bool IsLoaded() const { return regular != nullptr; }
+};
 
 class ImgFontAtlas {
     friend class ImgWindow;
@@ -103,6 +139,35 @@ public:
                              float size_offset = -2.0f);
 #endif
 
+#if defined(IMGWINDOW_ENABLE_STANDARD_FONTS)
+    /** Turnkey 1-Line Embedded Standard Typography Pack (-DIMGWINDOW_ENABLE_STANDARD_FONTS).
+     *  Loads the complete matched Roboto (400/500/700/Italic/BoldItalic) + RobotoMono (400/500)
+     *  suite directly from memory, optionally merges FontAwesome 5 Solid into every face,
+     *  and automatically wires ImGee font roles when contrib/imgee.h is present. */
+    StandardFonts LoadStandardFonts(const StandardFontPackConfig& cfg = StandardFontPackConfig());
+#endif
+
+    /** Zero-bloat disk-backed Standard Typography loader (always available without extra
+     *  compile flags). Searches `fontDir` (if non-null/non-empty) for standard Roboto /
+     *  RobotoMono TTFs, gracefully falling back to X-Plane's shipped `Resources/fonts/`
+     *  and finally ImGui's default font so every slot is always usable. */
+    StandardFonts LoadStandardFontsFromDirectory(
+        const char* fontDir,
+        const StandardFontPackConfig& cfg = StandardFontPackConfig());
+
+    /** Convenience zero-asset loader backed directly by X-Plane's built-in `Resources/fonts/`. */
+    StandardFonts LoadStandardFontsFromXPlane(
+        const StandardFontPackConfig& cfg = StandardFontPackConfig());
+
+    const StandardFonts& GetStandardFonts() const { return mStandardFonts; }
+    bool HasStandardFonts() const { return mStandardFonts.IsLoaded(); }
+
+    /** Zero-coupling notification callback invoked whenever LoadStandardFonts*() finishes
+     *  (auto-wired by contrib/imgee.h to register all ImGee ImFontRole slots). */
+    typedef void (*StandardFontsLoadedFn)(const StandardFonts& fonts);
+    static void SetStandardFontsLoadedCallback(StandardFontsLoadedFn fn);
+    static StandardFontsLoadedFn GetStandardFontsLoadedCallback();
+
     ImFontAtlas *getAtlas();
 
 #ifdef IMGUI_V192_REFACTOR
@@ -121,11 +186,13 @@ public:
 #endif /* IMGUI_V192_REFACTOR */
 
 protected:
-    ImFontAtlas *mOurAtlas;
-    bool        mTextureBound;
-    ImTextureID mTextureID;
+    ImFontAtlas   *mOurAtlas;
+    bool           mTextureBound;
+    ImTextureID    mTextureID;
+    StandardFonts  mStandardFonts;
 
 private:
+    static StandardFontsLoadedFn sStandardFontsLoadedFn;
     // bindTexture uploads the font atlas pixels from CPU memory to X-Plane's VRAM (Vulkan/Metal or OpenGL).
     // Note: ImgWindow calls this automatically during the first draw frame. Users of this framework *cannot* call this directly; it is exclusively managed by ImgWindow.
     virtual void bindTexture();

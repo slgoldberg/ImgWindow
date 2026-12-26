@@ -32,11 +32,19 @@
  * POSSIBILITY OF SUCH DAMAGE.
 */
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
 #include <vector>
 #include <XPLMGraphics.h>
+#include <XPLMUtilities.h>
 #include "ImgFontAtlas.h"
 #include "ImgWindow.h"
+
+ImgFontAtlas::StandardFontsLoadedFn ImgFontAtlas::sStandardFontsLoadedFn = nullptr;
 
 ImgFontAtlas::ImgFontAtlas():
     mOurAtlas(nullptr),
@@ -338,3 +346,198 @@ ImFont* ImgFontAtlas::MergeFontAwesome(ImFont* base_font,
     );
 }
 #endif // IMGWINDOW_ENABLE_FONTAWESOME
+
+void ImgFontAtlas::SetStandardFontsLoadedCallback(StandardFontsLoadedFn fn)
+{
+    sStandardFontsLoadedFn = fn;
+}
+
+ImgFontAtlas::StandardFontsLoadedFn ImgFontAtlas::GetStandardFontsLoadedCallback()
+{
+    return sStandardFontsLoadedFn;
+}
+
+namespace {
+static bool FontFileExists(const std::string& path)
+{
+    if (path.empty()) return false;
+    std::ifstream f(path, std::ios::binary);
+    return f.good();
+}
+
+static std::string JoinFontPath(const std::string& dir, const char* file)
+{
+    if (dir.empty() || !file || !*file) return std::string();
+    const char last = dir.back();
+    if (last == '/' || last == '\\') {
+        return dir + file;
+    }
+    return dir + "/" + file;
+}
+
+static std::string GetXPlaneResourcesFontsDir()
+{
+    char sysPath[512] = {0};
+    XPLMGetSystemPath(sysPath);
+    if (!sysPath[0]) return std::string();
+    std::string base(sysPath);
+    const char last = base.back();
+    if (last != '/' && last != '\\') {
+        base.push_back('/');
+    }
+    return base + "Resources/fonts/";
+}
+} // namespace
+
+#if defined(IMGWINDOW_ENABLE_STANDARD_FONTS)
+#if defined(__has_include)
+    #if __has_include("sample-code/fonts/gf-roboto-regular-400.inc")
+        #include "sample-code/fonts/gf-roboto-regular-400.inc"
+        #include "sample-code/fonts/gf-roboto-medium.inc"
+        #include "sample-code/fonts/gf-roboto-bold.inc"
+        #include "sample-code/fonts/gf-roboto-italic-400.inc"
+        #include "sample-code/fonts/gf-roboto-bold-italic.inc"
+        #include "sample-code/fonts/gf-robotomono-regular-400.inc"
+        #include "sample-code/fonts/gf-robotomono-regular.inc"
+    #elif __has_include("fonts/gf-roboto-regular-400.inc")
+        #include "fonts/gf-roboto-regular-400.inc"
+        #include "fonts/gf-roboto-medium.inc"
+        #include "fonts/gf-roboto-bold.inc"
+        #include "fonts/gf-roboto-italic-400.inc"
+        #include "fonts/gf-roboto-bold-italic.inc"
+        #include "fonts/gf-robotomono-regular-400.inc"
+        #include "fonts/gf-robotomono-regular.inc"
+    #endif
+#else
+    #include "sample-code/fonts/gf-roboto-regular-400.inc"
+    #include "sample-code/fonts/gf-roboto-medium.inc"
+    #include "sample-code/fonts/gf-roboto-bold.inc"
+    #include "sample-code/fonts/gf-roboto-italic-400.inc"
+    #include "sample-code/fonts/gf-roboto-bold-italic.inc"
+    #include "sample-code/fonts/gf-robotomono-regular-400.inc"
+    #include "sample-code/fonts/gf-robotomono-regular.inc"
+#endif
+
+StandardFonts ImgFontAtlas::LoadStandardFonts(const StandardFontPackConfig& cfg)
+{
+    StandardFonts out;
+    if (!mOurAtlas) return out;
+
+    const float baseSz   = (cfg.baseSizePx >= 8.0f) ? cfg.baseSizePx : 14.0f;
+    const float titleSz  = (std::max)(8.0f, baseSz + cfg.titleSizeDelta);
+    const float smallSz  = (std::max)(8.0f, baseSz + cfg.smallSizeDelta);
+    const float monoMedSz = (std::max)(8.0f, baseSz + cfg.monoMediumSizeDelta);
+
+    auto loadCompressed = [&](const void* data, int sizeBytes, float px, const char* name) -> ImFont* {
+        ImFontConfig fc;
+        fc.FontDataOwnedByAtlas = false;
+        std::snprintf(fc.Name, sizeof(fc.Name), "%s-%.0fpx", name, static_cast<double>(px));
+        ImFont* f = mOurAtlas->AddFontFromMemoryCompressedTTF(data, sizeBytes, px, &fc, cfg.glyphRanges);
+#if defined(IMGWINDOW_ENABLE_FONTAWESOME)
+        if (f && cfg.mergeFontAwesome) {
+            MergeFontAwesome(f, 0.0f, cfg.faGlyphRanges, cfg.faSizeOffset);
+        }
+#endif
+        return f;
+    };
+
+    // Canonical 9-slot ImGee atlas order (Slots 0..8) + Slot 9 Medium 500 (dark-on-light crisp stems)
+    out.regular         = loadCompressed(gf_roboto_regular_400_compressed_data,     static_cast<int>(gf_roboto_regular_400_compressed_size),     baseSz,    "Roboto-Regular");
+    out.title           = loadCompressed(gf_roboto_medium_compressed_data,          static_cast<int>(gf_roboto_medium_compressed_size),          titleSz,   "Roboto-Medium");
+    out.small           = loadCompressed(gf_roboto_regular_400_compressed_data,     static_cast<int>(gf_roboto_regular_400_compressed_size),     smallSz,   "Roboto-Small");
+    out.bold            = loadCompressed(gf_roboto_bold_compressed_data,            static_cast<int>(gf_roboto_bold_compressed_size),            baseSz,    "Roboto-Bold");
+    out.boldLarge       = loadCompressed(gf_roboto_bold_compressed_data,            static_cast<int>(gf_roboto_bold_compressed_size),            titleSz,   "Roboto-BoldLarge");
+    out.monospace       = loadCompressed(gf_robotomono_regular_400_compressed_data, static_cast<int>(gf_robotomono_regular_400_compressed_size), baseSz,    "RobotoMono-Regular");
+    out.italic          = loadCompressed(gf_roboto_italic_400_compressed_data,      static_cast<int>(gf_roboto_italic_400_compressed_size),      baseSz,    "Roboto-Italic");
+    out.monospaceMedium = loadCompressed(gf_robotomono_regular_compressed_data,     static_cast<int>(gf_robotomono_regular_compressed_size),     monoMedSz, "RobotoMono-Medium");
+    out.boldItalic      = loadCompressed(gf_roboto_bold_italic_compressed_data,     static_cast<int>(gf_roboto_bold_italic_compressed_size),     baseSz,    "Roboto-BoldItalic");
+    out.medium          = loadCompressed(gf_roboto_medium_compressed_data,          static_cast<int>(gf_roboto_medium_compressed_size),          baseSz,    "Roboto-Medium");
+
+    mStandardFonts = out;
+    if (sStandardFontsLoadedFn && out.IsLoaded()) {
+        sStandardFontsLoadedFn(out);
+    }
+    return out;
+}
+#endif // IMGWINDOW_ENABLE_STANDARD_FONTS
+
+StandardFonts ImgFontAtlas::LoadStandardFontsFromDirectory(
+    const char* fontDir,
+    const StandardFontPackConfig& cfg)
+{
+    StandardFonts out;
+    if (!mOurAtlas) return out;
+
+    const std::string customDir = (fontDir && *fontDir) ? std::string(fontDir) : std::string();
+    const std::string xpDir     = GetXPlaneResourcesFontsDir();
+
+    const float baseSz    = (cfg.baseSizePx >= 8.0f) ? cfg.baseSizePx : 14.0f;
+    const float titleSz   = (std::max)(8.0f, baseSz + cfg.titleSizeDelta);
+    const float smallSz   = (std::max)(8.0f, baseSz + cfg.smallSizeDelta);
+    const float monoMedSz = (std::max)(8.0f, baseSz + cfg.monoMediumSizeDelta);
+
+    auto pickFirstExisting = [&](std::initializer_list<const char*> candidates) -> std::string {
+        if (!customDir.empty()) {
+            for (const char* f : candidates) {
+                std::string p = JoinFontPath(customDir, f);
+                if (FontFileExists(p)) return p;
+            }
+        }
+        if (!xpDir.empty()) {
+            for (const char* f : candidates) {
+                std::string p = JoinFontPath(xpDir, f);
+                if (FontFileExists(p)) return p;
+            }
+        }
+        return std::string();
+    };
+
+    const std::string pReg    = pickFirstExisting({"Roboto-Regular.ttf", "Inter-Regular.ttf", "DejaVuSans.ttf"});
+    const std::string pMed    = pickFirstExisting({"Roboto-Medium.ttf", "Inter-Medium.ttf", "Roboto-Bold.ttf", "Roboto-Regular.ttf", "DejaVuSans.ttf"});
+    const std::string pBold   = pickFirstExisting({"Roboto-Bold.ttf", "Inter-Bold.ttf", "tahomabd.ttf", "Roboto-Regular.ttf", "DejaVuSans.ttf"});
+    const std::string pItal   = pickFirstExisting({"Roboto-Italic.ttf", "Inter-Italic.ttf", "Roboto-Regular.ttf", "DejaVuSans.ttf"});
+    const std::string pBItal  = pickFirstExisting({"Roboto-BoldItalic.ttf", "Inter-BoldItalic.ttf", "Roboto-Bold.ttf", "Roboto-Italic.ttf", "Roboto-Regular.ttf"});
+    const std::string pMono   = pickFirstExisting({"RobotoMono-Regular.ttf", "B612Mono-Regular.ttf", "Inconsolata.ttf", "DejaVuSansMono.ttf", "Menlo-Regular.ttf"});
+    const std::string pMonoM  = pickFirstExisting({"RobotoMono-Medium.ttf", "RobotoMono-Regular.ttf", "B612Mono-Regular.ttf", "Inconsolata.ttf", "DejaVuSansMono.ttf"});
+
+    auto loadFileOrDefault = [&](const std::string& path, float px, const char* name) -> ImFont* {
+        ImFontConfig fc;
+        std::snprintf(fc.Name, sizeof(fc.Name), "%s-%.0fpx", name, static_cast<double>(px));
+        ImFont* f = nullptr;
+        if (!path.empty()) {
+            f = mOurAtlas->AddFontFromFileTTF(path.c_str(), px, &fc, cfg.glyphRanges);
+        }
+        if (!f) {
+            fc.SizePixels = px;
+            f = mOurAtlas->AddFontDefault(&fc);
+        }
+#if defined(IMGWINDOW_ENABLE_FONTAWESOME)
+        if (f && cfg.mergeFontAwesome) {
+            MergeFontAwesome(f, 0.0f, cfg.faGlyphRanges, cfg.faSizeOffset);
+        }
+#endif
+        return f;
+    };
+
+    out.regular         = loadFileOrDefault(pReg,   baseSz,    "Std-Regular");
+    out.title           = loadFileOrDefault(pMed,   titleSz,   "Std-Title");
+    out.small           = loadFileOrDefault(pReg,   smallSz,   "Std-Small");
+    out.bold            = loadFileOrDefault(pBold,  baseSz,    "Std-Bold");
+    out.boldLarge       = loadFileOrDefault(pBold,  titleSz,   "Std-BoldLarge");
+    out.monospace       = loadFileOrDefault(pMono,  baseSz,    "Std-Mono");
+    out.italic          = loadFileOrDefault(pItal,  baseSz,    "Std-Italic");
+    out.monospaceMedium = loadFileOrDefault(pMonoM, monoMedSz, "Std-MonoMedium");
+    out.boldItalic      = loadFileOrDefault(pBItal, baseSz,    "Std-BoldItalic");
+    out.medium          = loadFileOrDefault(pMed,   baseSz,    "Std-Medium");
+
+    mStandardFonts = out;
+    if (sStandardFontsLoadedFn && out.IsLoaded()) {
+        sStandardFontsLoadedFn(out);
+    }
+    return out;
+}
+
+StandardFonts ImgFontAtlas::LoadStandardFontsFromXPlane(const StandardFontPackConfig& cfg)
+{
+    return LoadStandardFontsFromDirectory(nullptr, cfg);
+}
