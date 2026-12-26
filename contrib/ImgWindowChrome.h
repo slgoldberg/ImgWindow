@@ -95,6 +95,33 @@ inline void ApplyWindowBgAlpha(
     style.Colors[ImGuiCol_WindowBg].w = (alpha < 0.0f) ? 0.0f : ((alpha > 1.0f) ? 1.0f : alpha);
 }
 
+/** Ensures ImGui::GetStyle().WindowPadding clears X-Plane's in-sim self-resize
+ *  border grab zones (15px left/right/bottom, 5px top) on SelfDecoratedResizable
+ *  windows so Row-1 [X] / [Pop-Out] and edge controls are never intercepted by
+ *  resize drags, while restoring compact basePad when popped out or in VR. */
+inline void ApplySelfResizeSafePadding(
+    const ImgWindow& win,
+    ImVec2 basePad = ImVec2(8.0f, 8.0f))
+{
+    ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 safePad = win.GetSelfResizeSafePadding();
+    style.WindowPadding = ImVec2(
+        (std::max)(basePad.x, safePad.x),
+        (std::max)(basePad.y, safePad.y));
+}
+
+/** One-call beforeBegin() style prep combining ApplySelfResizeSafePadding()
+ *  and ApplyWindowBgAlpha() for both ImgChromeWindow and composition callers. */
+inline void PrepareFrameStyle(
+    const ImgWindow& win,
+    const ImGui::WindowChromeHost& host,
+    const ImGui::WindowChromeState& state,
+    ImVec2 basePad = ImVec2(8.0f, 8.0f))
+{
+    ApplySelfResizeSafePadding(win, basePad);
+    ApplyWindowBgAlpha(host, state);
+}
+
 /** Applies ImGui::WindowChromeActions returned by DrawWindowChromeBar() cleanly
  *  to a Layer-1 ImgWindow (strictly outside any PushStyleColor scope).
  *
@@ -295,7 +322,7 @@ protected:
         }
         const ImGui::WindowChromeHost host = ImgWindowChrome::MakeHost(
             *this, IsResizableDecoration(), mScaleOnZoom, WindowAnchor::TopLeft(), mTopRightInset);
-        ImgWindowChrome::ApplyWindowBgAlpha(host, mChromeState);
+        ImgWindowChrome::PrepareFrameStyle(*this, host, mChromeState);
 
         if (mUseZoomedViewport) {
             return static_cast<ImGuiWindowFlags_>(

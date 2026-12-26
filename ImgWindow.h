@@ -510,6 +510,17 @@ public:
                mDecoration == xplm_WindowDecorationNone;
     }
 
+    /** Returns recommended minimum ImGui WindowPadding (x, y) to keep interactive
+     *  controls clear of the in-sim SelfDecoratedResizable grab borders (15px
+     *  left/right/bottom, 5px top); returns (0, 0) when popped out, in VR, or
+     *  not using xplm_WindowDecorationSelfDecoratedResizable. */
+    ImVec2 GetSelfResizeSafePadding() const {
+        if (IsInsideSim() && mDecoration == xplm_WindowDecorationSelfDecoratedResizable) {
+            return ImVec2(17.0f, 10.0f);
+        }
+        return ImVec2(0.0f, 0.0f);
+    }
+
     /** Calculates the effective top clearance margin for this window instance,
      *  accounting for both the system menu bar trigger zone and any native window title bar.
      *  Returns 0 if the window is popped out, in VR, or if the simulator is running in windowed mode. */
