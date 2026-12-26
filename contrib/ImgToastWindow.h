@@ -52,6 +52,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -217,6 +219,153 @@ public:
         mOnPositionChanged = std::move(cb);
     }
 
+    // --- Unified Persistence Codec (Position + Anchor + ToastConfig Prefs) ---
+    /** Exports 2D user-placed pivot, screen anchor, margins, VR persistent-idle
+     *  flag, and user-facing ToastConfig preferences as a single newline-free ASCII
+     *  key=value; string (zero-alloc fixed-buffer overload for static buffers). */
+    size_t ExportStateString(char* outBuf, size_t cap) const {
+        if (!outBuf || cap == 0) return 0;
+        size_t pos = 0;
+        auto appendStr = [&](const char* s, size_t len) {
+            if (!s || len == 0 || pos >= cap - 1) return;
+            const size_t avail = (cap - 1) - pos;
+            const size_t take  = (len < avail) ? len : avail;
+            std::memcpy(outBuf + pos, s, take);
+            pos += take;
+            outBuf[pos] = '\0';
+        };
+        char tmp[192];
+        int n = std::snprintf(
+            tmp, sizeof(tmp),
+            "v=1;anc=%.2f,%.2f;mar=%d,%d;vrp=%d",
+            static_cast<double>(mScreenAnchor.x),
+            static_cast<double>(mScreenAnchor.y),
+            mMarginX, mMarginY,
+            mVrPersistentIdle ? 1 : 0);
+        if (n > 0) appendStr(tmp, static_cast<size_t>(n));
+        if (mHasUserPlaced2D) {
+            n = std::snprintf(tmp, sizeof(tmp), ";pos=%d,%d", mUserPlacedAnchorX, mUserPlacedAnchorY);
+            if (n > 0) appendStr(tmp, static_cast<size_t>(n));
+        }
+#if defined(IMGEE_TOAST_SERIALIZE_DEFINED)
+        char cfgBuf[192];
+        const size_t cn = ImGui::SerializeToastConfig(mConfig, cfgBuf, sizeof(cfgBuf));
+        if (cn > 0) {
+            appendStr(";", 1);
+            appendStr(cfgBuf, cn);
+        }
+#else
+        n = std::snprintf(
+            tmp, sizeof(tmp),
+            ";zoom=%.2f;max=%d;op=%d;pb=%d;gu=%d",
+            static_cast<double>(mConfig.zoom_scale),
+            mConfig.max_visible,
+            mConfig.force_opaque_backdrop ? 1 : 0,
+            mConfig.show_progress_bar ? 1 : 0,
+            mConfig.grow_upward ? 1 : 0);
+        if (n > 0) appendStr(tmp, static_cast<size_t>(n));
+#endif
+        outBuf[pos] = '\0';
+        return pos;
+    }
+
+    std::string ExportStateString() const {
+        char buf[384];
+        const size_t n = ExportStateString(buf, sizeof(buf));
+        return std::string(buf, n);
+    }
+
+    /** Restores toast anchor, user-placed 2D position, and ToastConfig prefs from
+     *  a string produced by ExportStateString() (silently ignoring unknown keys). */
+    bool ImportStateString(const char* str) {
+        if (!str || !*str) return false;
+        bool parsedAny = false;
+        bool hasPos = false;
+        int posX = 0, posY = 0;
+
+        const char* p = str;
+        while (*p) {
+            while (*p == ';' || *p == ' ' || *p == '\t') ++p;
+            if (!*p) break;
+            const char* tokStart = p;
+            while (*p && *p != ';' && *p != '\r' && *p != '\n') ++p;
+            const char* tokEnd = p;
+
+            const char* eq = tokStart;
+            while (eq < tokEnd && *eq != '=') ++eq;
+            if (eq == tokEnd || eq == tokStart) continue;
+
+            const size_t keyLen = static_cast<size_t>(eq - tokStart);
+            const char* val     = eq + 1;
+            const size_t valLen = static_cast<size_t>(tokEnd - val);
+            if (valLen == 0 || valLen >= 64) continue;
+
+            char vbuf[64];
+            std::memcpy(vbuf, val, valLen);
+            vbuf[valLen] = '\0';
+
+            if (keyLen == 3 && std::strncmp(tokStart, "anc", 3) == 0) {
+                float ax = 0.5f, ay = 0.0f;
+                if (std::sscanf(vbuf, "%f,%f", &ax, &ay) == 2) {
+                    mScreenAnchor.x = (ax < 0.0f) ? 0.0f : ((ax > 1.0f) ? 1.0f : ax);
+                    mScreenAnchor.y = (ay < 0.0f) ? 0.0f : ((ay > 1.0f) ? 1.0f : ay);
+                    SetWindowAnchor(mScreenAnchor);
+                    mConfig.grow_upward = (mScreenAnchor.y >= 0.9f);
+                    parsedAny = true;
+                }
+            } else if (keyLen == 3 && std::strncmp(tokStart, "mar", 3) == 0) {
+                int mx = 20, my = 16;
+                if (std::sscanf(vbuf, "%d,%d", &mx, &my) == 2 && mx >= 0 && my >= 0) {
+                    mMarginX = mx;
+                    mMarginY = my;
+                    parsedAny = true;
+                }
+            } else if (keyLen == 3 && std::strncmp(tokStart, "pos", 3) == 0) {
+                if (std::sscanf(vbuf, "%d,%d", &posX, &posY) == 2) {
+                    hasPos = true;
+                    parsedAny = true;
+                }
+            } else if (keyLen == 3 && std::strncmp(tokStart, "vrp", 3) == 0) {
+                int v = 1;
+                if (std::sscanf(vbuf, "%d", &v) == 1) { mVrPersistentIdle = (v != 0); parsedAny = true; }
+            }
+#if !defined(IMGEE_TOAST_SERIALIZE_DEFINED)
+            else if (keyLen == 4 && std::strncmp(tokStart, "zoom", 4) == 0) {
+                float zs = 1.0f;
+                if (std::sscanf(vbuf, "%f", &zs) == 1 && zs >= 0.5f && zs <= 3.0f) { mConfig.zoom_scale = zs; parsedAny = true; }
+            } else if (keyLen == 3 && std::strncmp(tokStart, "max", 3) == 0) {
+                int mv = 1;
+                if (std::sscanf(vbuf, "%d", &mv) == 1 && mv >= 1 && mv <= 10) { mConfig.max_visible = mv; parsedAny = true; }
+            } else if (keyLen == 2 && std::strncmp(tokStart, "op", 2) == 0) {
+                int op = 1;
+                if (std::sscanf(vbuf, "%d", &op) == 1) { mConfig.force_opaque_backdrop = (op != 0); parsedAny = true; }
+            } else if (keyLen == 2 && std::strncmp(tokStart, "pb", 2) == 0) {
+                int pb = 1;
+                if (std::sscanf(vbuf, "%d", &pb) == 1) { mConfig.show_progress_bar = (pb != 0); parsedAny = true; }
+            } else if (keyLen == 2 && std::strncmp(tokStart, "gu", 2) == 0) {
+                int gu = 0;
+                if (std::sscanf(vbuf, "%d", &gu) == 1) { mConfig.grow_upward = (gu != 0); parsedAny = true; }
+            }
+#endif
+        }
+#if defined(IMGEE_TOAST_SERIALIZE_DEFINED)
+        if (ImGui::DeserializeToastConfig(str, mConfig)) {
+            parsedAny = true;
+        }
+#endif
+        if (hasPos) {
+            SetUserPlacedPosition(posX, posY);
+        } else if (parsedAny) {
+            mHasUserPlaced2D = false;
+            if (!IsInVR() && !IsPoppedOut()) {
+                int curW = (mLastWrapW > 0) ? mLastWrapW : 320;
+                int curH = (mLastWrapH > 0) ? mLastWrapH : 72;
+                PositionAtScreenAnchor(curW, curH);
+            }
+        }
+        return parsedAny;
+    }
+
     /** Controls VR persistent-idle behavior (RFC Section 7.1 Option A, default: true).
      *  When true, once shown in VR the window stays visible emitting 0 draw calls
      *  when idle so X-Plane does not reset its user-placed 3D VR pose on the next alert. */
@@ -319,6 +468,7 @@ protected:
             if (mOnPositionChanged) {
                 mOnPositionChanged(mUserPlacedAnchorX, mUserPlacedAnchorY);
             }
+            MarkUserStateDirty();
         }
     }
 

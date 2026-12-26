@@ -51,6 +51,7 @@
 
 #include <climits>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <memory>
 #include <vector>
@@ -125,6 +126,61 @@ struct TransientCanvasPadding {
     bool operator!=(const TransientCanvasPadding& o) const { return !(*this == o); }
 };
 
+/** Monitor-Edge Docking lifecycle state (orthogonal to WindowChromeTier; 2D in-sim only). */
+enum class WindowDockState {
+    Floating     = 0, // Normal free-moving 2D in-sim window
+    Docked       = 1, // Collapsed to edge tab pill or invisible 4-6px auto-hide sensor strip
+    PeekExpanded = 2  // Temporarily bloomed flush from docked edge; collapses back to Docked
+};
+
+/** Monitor outer bezel edge for Monitor-Edge Docking. */
+enum class DockEdge {
+    None   = 0,
+    Left   = 1,
+    Right  = 2,
+    Top    = 3,
+    Bottom = 4
+};
+
+/** Docked visibility mode while in WindowDockState::Docked. */
+enum class DockVisibility {
+    AlwaysShowTab      = 0, // Compact 24-32px edge-hugged tab pill
+    AutoHideUntilHover = 1  // Transparent 4-6px edge sensor strip (0 GPU draws while idle)
+};
+
+/** Expand interaction mode for a docked window. */
+enum class DockExpandMode {
+    ClickToRestoreFloating = 0, // Clicking docked tab restores floating pre_dock_geom
+    EdgeDrawerClickToggle  = 1, // Clicking blooms flush from edge until explicitly collapsed
+    EdgeDrawerHoverPeek    = 2  // Hovering tab/strip blooms flush; unhover collapses after grace delay
+};
+
+/** Global boxel bounds of a single X-Plane monitor (+Y up: top > bottom). */
+struct MonitorBounds {
+    int  index  = 0;
+    int  left   = 0;
+    int  top    = 0;
+    int  right  = 0;
+    int  bottom = 0;
+    bool isMain = false;
+
+    int Width()  const { return right - left; }
+    int Height() const { return top - bottom; }
+};
+
+/** Per-window Monitor-Edge Docking configuration (opt-in via dockable = true). */
+struct DockConfig {
+    bool           dockable                 = false;
+    DockVisibility visibility               = DockVisibility::AlwaysShowTab;
+    DockExpandMode expand_mode              = DockExpandMode::EdgeDrawerHoverPeek;
+    int            tab_thickness            = 28;    // Perpendicular thickness in boxels (AlwaysShowTab)
+    int            tab_length               = 96;    // Along-edge length in boxels (AlwaysShowTab)
+    int            sensor_thickness         = 6;     // Transparent strip thickness in boxels (AutoHideUntilHover)
+    int            drag_snap_margin         = 8;     // Outer-bezel snap proximity in boxels
+    float          drag_dwell_sec           = 0.40f; // Pause dwell time before arming drag-dock preview
+    float          hover_collapse_delay_sec = 0.25f; // Unhover grace period before collapsing PeekExpanded
+};
+
 /** WindowAnchor defines a normalized pivot point inside a window's bounding box
  *  kept stationary during programmatic resizes and zoom scaling.
  *  x: 0.0 = Left edge, 0.5 = Horizontal center, 1.0 = Right edge.
@@ -193,6 +249,41 @@ struct WindowGeometry {
         int minVisibleMargin = 40,
         WindowSanitizeMode mode = WindowSanitizeMode::KeepVisibleMargin,
         XPLMWindowDecoration decoration = xplm_WindowDecorationRoundRectangle);
+};
+
+/** Resolved outer-edge dock candidate returned by FindNearestOuterDockEdge(). */
+struct DockTarget {
+    DockEdge       edge         = DockEdge::None;
+    int            monitorIndex = -1;
+    float          edgeFraction = 0.5f; // [0.0..1.0] along edge (0.0 = top/left, 1.0 = bottom/right)
+    WindowGeometry previewRect{};
+    bool           valid        = false;
+};
+
+/** Serializable Monitor-Edge Docking snapshot (part of WindowPersistenceState). */
+struct WindowDockPersistence {
+    WindowDockState state        = WindowDockState::Floating; // PeekExpanded serializes as Docked
+    DockEdge        edge         = DockEdge::None;
+    int             monitorIndex = -1;
+    float           edgeFraction = 0.5f;
+    DockVisibility  visibility   = DockVisibility::AlwaysShowTab;
+    DockExpandMode  expandMode   = DockExpandMode::EdgeDrawerHoverPeek;
+};
+
+/** Canonical Layer-1 window persistence snapshot (geometry, 1.0x baseline, anchor,
+ *  zoom scale, VR dimensions, and edge-docking state). Always stores resting floating
+ *  2D geometry rather than transient canvas or collapsed dock-tab bounds. */
+struct WindowPersistenceState {
+    int                   version         = 1;
+    WindowGeometry        geom{};
+    bool                  hasGeom         = false;
+    int                   vrWidth         = 0;
+    int                   vrHeight        = 0;
+    int                   logicalContentW = 0;
+    int                   logicalContentH = 0;
+    WindowAnchor          anchor          = WindowAnchor::TopLeft();
+    float                 zoomScale       = 1.0f;
+    WindowDockPersistence dock{};
 };
 
 class
@@ -625,6 +716,125 @@ public:
         return mCanvasExpanded ? ImVec2(static_cast<float>(mCanvasPadLeft), static_cast<float>(mCanvasPadTop))
                                : ImVec2(0.0f, 0.0f);
     }
+
+    // -----------------------------------------------------------------------
+    // Monitor-Edge Docking (Edge-Docking-RFC.md -- 2D in-sim only)
+    // -----------------------------------------------------------------------
+
+    /** Queries all live X-Plane monitors in global boxels (+Y up). Falls back to
+     *  XPLMGetScreenBoundsGlobal() as a single Main Monitor when running windowed. */
+    static std::vector<MonitorBounds> GetAllMonitorsGlobal();
+
+    /** Pure boxel interval test (Edge-Docking-RFC Section 3): returns true iff the
+     *  specified edge of monitor `monitorIndex` at `coordAlongEdge` is a true outer
+     *  bezel of the multi-monitor desktop (not a shared interior seam between monitors). */
+    static bool IsTrueOuterEdge(
+        const std::vector<MonitorBounds>& monitors,
+        int monitorIndex,
+        DockEdge edge,
+        int coordAlongEdge,
+        int seamTol = 4);
+
+    /** Finds the nearest true outer monitor edge within `snapMargin` boxels of
+     *  `(globalX, globalY)`, honoring Main-Monitor top menu-bar protection. */
+    static DockTarget FindNearestOuterDockEdge(
+        const std::vector<MonitorBounds>& monitors,
+        int globalX, int globalY,
+        int snapMargin = 8,
+        bool allowMainTopAutoHide = false,
+        int tabThickness = 28,
+        int tabLength = 96,
+        int mainTopMargin = -1);
+
+    static DockTarget FindNearestOuterDockEdge(
+        int globalX, int globalY,
+        int snapMargin = 8,
+        bool allowMainTopAutoHide = false,
+        int tabThickness = 28,
+        int tabLength = 96);
+
+    /** Configures Monitor-Edge Docking options for this window (opt-in via cfg.dockable). */
+    void SetDockConfig(const DockConfig& cfg);
+    const DockConfig& GetDockConfig() const { return mDockConfig; }
+    bool IsDockable() const { return mDockConfig.dockable; }
+
+    /** Live Monitor-Edge Docking state inspection. */
+    WindowDockState GetDockState() const         { return mDockState; }
+    DockEdge        GetDockedEdge() const        { return mDockedEdge; }
+    int             GetDockedMonitorIndex() const { return mDockedMonitorIndex; }
+    float           GetDockedEdgeFraction() const { return mDockedEdgeFraction; }
+    bool            IsDocked() const             { return mDockState == WindowDockState::Docked; }
+    bool            IsPeekExpanded() const       { return mDockState == WindowDockState::PeekExpanded; }
+
+    /** Docks this 2D in-sim window flush to a true outer monitor edge at normalized
+     *  offset `edgeFraction` in [0.0..1.0] (0.0 = top/left, 1.0 = bottom/right).
+     *  Pass `monitorIndex < 0` to auto-select the monitor currently containing this window. */
+    bool DockToEdge(DockEdge edge, float edgeFraction = 0.5f, int monitorIndex = -1);
+
+    /** Blooms a docked window flush from its docked edge into PeekExpanded state. */
+    bool ExpandDockedPeek();
+
+    /** Collapses a PeekExpanded window cleanly back into its Docked tab/sensor strip. */
+    bool CollapseDockedPeek();
+
+    /** Restores a Docked or PeekExpanded window back to its sanitized floating geometry. */
+    bool UndockToFloating();
+
+    /** Drag-edge dwell snap-preview state (armed while dragging and pausing near an outer bezel). */
+    bool IsDockDragPreviewActive() const { return mDockDragPreviewActive; }
+    const DockTarget& GetDockDragPreviewTarget() const { return mDockDragPreviewTarget; }
+
+    /** Explicit lock inhibiting hover-out auto-collapse while in PeekExpanded (in addition to
+     *  automatic popup, active mouse-drag, and transient-canvas collapse locks). */
+    void SetDockPeekCollapseLocked(bool locked) { mDockPeekCollapseLocked = locked; }
+    bool IsDockPeekCollapseLocked() const { return mDockPeekCollapseLocked; }
+
+    // -----------------------------------------------------------------------
+    // Canonical Window Persistence Snapshot, Single-Line Codec & Dirty Signal
+    // -----------------------------------------------------------------------
+
+    /** Exports resting floating geometry, VR size, 1.0x logical baseline, anchor,
+     *  zoom scale, and edge-docking state as a plain POD snapshot. */
+    WindowPersistenceState ExportWindowState() const;
+
+    /** Restores a previously exported snapshot cleanly (auto-sanitizing geometry
+     *  against live monitors and re-docking if saved in Docked state). */
+    bool ImportWindowState(
+        const WindowPersistenceState& state,
+        WindowSanitizeMode sanitizeMode = WindowSanitizeMode::KeepVisibleMargin);
+
+    /** Exports ExportWindowState() as a single-line human-readable ASCII key=value;
+     *  string (zero newlines, zero spaces, forward-compatible). */
+    std::string ExportWindowStateString() const;
+
+    /** Zero-allocation fixed-buffer overload (ideal for static dataref buffers).
+     *  Returns characters written (excluding NUL terminator), always NUL-terminating if cap > 0. */
+    size_t ExportWindowStateString(char* outBuf, size_t cap) const;
+
+    /** Parses a key=value; string produced by ExportWindowStateString() (silently
+     *  ignoring unknown keys from future versions or Layer-3 chrome extensions) and
+     *  applies it via ImportWindowState(). */
+    bool ImportWindowStateString(
+        const char* str,
+        WindowSanitizeMode sanitizeMode = WindowSanitizeMode::KeepVisibleMargin);
+
+    /** Marks user-persisted window state as dirty and notifies onUserStateChanged()
+     *  plus any registered callback (suppressed automatically during Import*). */
+    void MarkUserStateDirty();
+    bool IsUserStateDirty() const { return mUserStateDirty; }
+    bool ConsumeUserStateDirty() {
+        const bool was = mUserStateDirty;
+        mUserStateDirty = false;
+        return was;
+    }
+    void SetOnUserStateChangedCallback(std::function<void()> cb) {
+        mOnUserStateChangedCb = std::move(cb);
+    }
+
+    /** Lifetime-tracking token invalidated automatically in ~ImgWindow().
+     *  Used by external observers such as ImgWindowPrefs to guarantee safe
+     *  teardown regardless of destruction order. */
+    std::shared_ptr<bool> GetAliveToken() const { return mAliveToken; }
     
 #ifdef IMGUI_V192_REFACTOR
     [[deprecated("SafeDeleteTexture is obsolete in Phase 6 Redux. X-Plane 12.4.4b3+ permits synchronous destruction. Please migrate to the new unified DeleteTexture() method.")]]
@@ -907,6 +1117,13 @@ protected:
      *  expanded canvas (outside both the resting widget and any open ImGui popup/window).
      *  ImgWindow automatically collapses the transient canvas and passes the click through. */
     virtual void onTransientCanvasOuterClick() {}
+
+    /** Invoked whenever this window transitions between Floating, Docked, and PeekExpanded. */
+    virtual void onDockStateChanged(WindowDockState /*oldState*/, WindowDockState /*newState*/) {}
+
+    /** Invoked whenever user-persisted state changes (move end, manual resize, anchor change,
+     *  dock/undock, or explicit MarkUserStateDirty()). */
+    virtual void onUserStateChanged() {}
     
     /** A hook called right before ImGui::Begin in case you want to set up something
      * before interface building begins
@@ -1191,6 +1408,46 @@ private:
 
     bool IsPointInRestingCanvasRect(float localX, float localY) const;
     bool IsPointOverAnyTransientPopup(float localX, float localY) const;
+
+    /** Monitor-Edge Docking internal state & helpers (2D in-sim only) */
+    DockConfig      mDockConfig{};
+    WindowDockState mDockState                  = WindowDockState::Floating;
+    DockEdge        mDockedEdge                 = DockEdge::None;
+    int             mDockedMonitorIndex         = -1;
+    float           mDockedEdgeFraction         = 0.5f;
+    WindowGeometry  mPreDockGeom{};
+    bool            mHasPreDockGeom             = false;
+    WindowAnchor    mPreDockAnchor              = WindowAnchor::TopLeft();
+    bool            mPreDockAllowUnfocusedHover = false;
+    bool            mDockPeekCollapseLocked     = false;
+    float           mDockUnhoverTimer           = 0.0f;
+    WindowGeometry  mDragStartGeom{};
+    bool            mHasDragStartGeom           = false;
+    bool            mDockDragPreviewActive      = false;
+    DockTarget      mDockDragPreviewTarget{};
+    float           mDockDragDwellStart         = -1.0f;
+    int             mDockDragDwellX             = 0;
+    int             mDockDragDwellY             = 0;
+    DockEdge        mDockDragDwellEdge          = DockEdge::None;
+    int             mDockDragDwellMonIdx        = -1;
+    bool            mHasSavedDockIntent         = false;
+    DockEdge        mSavedDockIntentEdge        = DockEdge::None;
+    int             mSavedDockIntentMonIdx      = -1;
+    float           mSavedDockIntentFraction    = 0.5f;
+
+    WindowGeometry ComputeDockedTabRect(const MonitorBounds& mon, DockEdge edge, float edgeFraction, bool& outUseSensorStrip) const;
+    WindowGeometry ComputePeekExpandedRect(const MonitorBounds& mon, DockEdge edge, float edgeFraction, int targetW, int targetH) const;
+    void UpdateDockDragDwell(int globalMouseX, int globalMouseY);
+    void ResetDockDragDwell();
+    void UpdateDockedHoverState(bool isMouseInside, float deltaTime);
+    void ExitDockForNonInSimMode();
+    void RestoreDockIntentIfSaved();
+
+    /** Persistence dirty tracking */
+    bool                  mUserStateDirty       = false;
+    bool                  mSuppressDirtyNotify  = false;
+    std::function<void()> mOnUserStateChangedCb;
+    std::shared_ptr<bool> mAliveToken           = std::make_shared<bool>(true);
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;

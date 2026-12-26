@@ -42,6 +42,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace ImgWindowChrome {
@@ -69,6 +71,14 @@ inline ImGui::WindowChromeHost MakeHost(
     host.has_fit_undo          = win.HasFitUndo();
     host.top_right_inset       = topRightInset;
     host.debounce_zoom_resize  = win.ShouldDebounceZoomResize(zoomControlsCorner);
+#if defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED)
+    host.is_dockable           = win.IsDockable();
+    host.is_docked             = win.IsDocked();
+    host.is_peek_expanded      = win.IsPeekExpanded();
+    host.dock_edge             = static_cast<int>(win.GetDockedEdge());
+    host.dock_visibility       = static_cast<int>(win.GetDockConfig().visibility);
+    host.dock_expand_mode      = static_cast<int>(win.GetDockConfig().expand_mode);
+#endif
     return host;
 }
 
@@ -220,10 +230,199 @@ inline void ApplyActions(
         win.SetImgCursorHandling(state.dynamic_cursors);
     }
 
+#if defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED)
+    // 9b. Monitor-Edge Docking toggle & dock preference edits (2D in-sim only)
+    if (act.dock_prefs_changed && win.IsDockable()) {
+        DockConfig dcfg = win.GetDockConfig();
+        dcfg.visibility  = (act.new_dock_visibility == 1)
+            ? DockVisibility::AutoHideUntilHover : DockVisibility::AlwaysShowTab;
+        dcfg.expand_mode = (act.new_dock_expand_mode == 0)
+            ? DockExpandMode::ClickToRestoreFloating
+            : ((act.new_dock_expand_mode == 1)
+                ? DockExpandMode::EdgeDrawerClickToggle
+                : DockExpandMode::EdgeDrawerHoverPeek);
+        win.SetDockConfig(dcfg);
+    }
+    if (act.dock_toggled && win.IsDockable() && !host.is_in_vr && !host.is_popped_out) {
+        if (act.want_dock) {
+            if (!win.IsDocked() && !win.IsPeekExpanded()) {
+                // Auto-pick nearest outer edge (default Right at current vertical fraction)
+                DockEdge chosen = DockEdge::Right;
+                float frac = 0.5f;
+                float fx = 0.5f, fy = 0.5f;
+                if (win.GetAnchorMonitorFraction(WindowAnchor::Center(), fx, fy)) {
+                    chosen = (fx < 0.5f) ? DockEdge::Left : DockEdge::Right;
+                    frac   = fy;
+                }
+                win.DockToEdge(chosen, frac, -1);
+            } else if (win.IsPeekExpanded()) {
+                win.CollapseDockedPeek();
+            }
+        } else {
+            if (win.IsDocked()) {
+                if (win.GetDockConfig().expand_mode == DockExpandMode::ClickToRestoreFloating) {
+                    win.UndockToFloating();
+                } else {
+                    win.ExpandDockedPeek();
+                }
+            } else if (win.IsPeekExpanded()) {
+                win.UndockToFloating();
+            }
+        }
+    }
+#endif
+
     // 10. Optional default close behavior
     if (autoHandleClose && act.close_requested) {
         win.SetVisible(false);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Layer-3 Combined Persistence String Codec (Window + Dock + WindowChrome)
+// ---------------------------------------------------------------------------
+// Uses canonical theme names ("Charcoal", "Rusty", "Dark", "Classic", "Light")
+// and merges Layer-1 ImgWindow::ExportWindowStateString() with Layer-2 chrome
+// keys into a single newline-free ASCII line. Unknown keys are silently ignored.
+
+inline const char* CanonicalChromeThemeName(int themeIndex) {
+#if defined(IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED)
+    return ImGui::WindowChromeThemeName(themeIndex);
+#else
+    switch (themeIndex) {
+        case ImGui::WindowChromeTheme_Charcoal: return "Charcoal";
+        case ImGui::WindowChromeTheme_Rusty:    return "Rusty";
+        case ImGui::WindowChromeTheme_Dark:     return "Dark";
+        case ImGui::WindowChromeTheme_Classic:  return "Classic";
+        case ImGui::WindowChromeTheme_Light:    return "Light";
+        default:                                return "Charcoal";
+    }
+#endif
+}
+
+inline int CanonicalChromeThemeFromName(const char* name, int fallback = ImGui::WindowChromeTheme_Charcoal) {
+#if defined(IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED)
+    return ImGui::WindowChromeThemeFromName(name, fallback);
+#else
+    if (!name || !*name) return fallback;
+    if (std::strcmp(name, "Charcoal") == 0) return ImGui::WindowChromeTheme_Charcoal;
+    if (std::strcmp(name, "Rusty")    == 0) return ImGui::WindowChromeTheme_Rusty;
+    if (std::strcmp(name, "Dark")     == 0) return ImGui::WindowChromeTheme_Dark;
+    if (std::strcmp(name, "Classic")  == 0) return ImGui::WindowChromeTheme_Classic;
+    if (std::strcmp(name, "Light")    == 0) return ImGui::WindowChromeTheme_Light;
+    return fallback;
+#endif
+}
+
+inline size_t ExportStateString(
+    const ImgWindow& win,
+    const ImGui::WindowChromeState& state,
+    char* outBuf,
+    size_t cap)
+{
+    if (!outBuf || cap == 0) return 0;
+    size_t pos = win.ExportWindowStateString(outBuf, cap);
+    if (pos >= cap - 1) {
+        outBuf[cap - 1] = '\0';
+        return pos;
+    }
+#if defined(IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED)
+    char chromeBuf[192];
+    const size_t cn = ImGui::SerializeWindowChromeState(state, chromeBuf, sizeof(chromeBuf));
+    if (cn > 0 && pos + 1 < cap) {
+        outBuf[pos++] = ';';
+        const size_t avail = (cap - 1) - pos;
+        const size_t take  = (cn < avail) ? cn : avail;
+        std::memcpy(outBuf + pos, chromeBuf, take);
+        pos += take;
+        outBuf[pos] = '\0';
+    }
+#else
+    const int n = std::snprintf(
+        outBuf + pos, cap - pos,
+        ";theme=%s;glass=%d;alpha=%.2f;sat=%.2f;cur=%d",
+        CanonicalChromeThemeName(state.theme_index),
+        state.glass_on ? 1 : 0,
+        static_cast<double>(state.glass_opacity),
+        static_cast<double>(state.opaque_saturation),
+        state.dynamic_cursors ? 1 : 0);
+    if (n > 0) {
+        const size_t avail = (cap - 1) - pos;
+        pos += (static_cast<size_t>(n) < avail) ? static_cast<size_t>(n) : avail;
+    }
+    outBuf[pos] = '\0';
+#endif
+    return pos;
+}
+
+inline std::string ExportStateString(
+    const ImgWindow& win,
+    const ImGui::WindowChromeState& state)
+{
+    char buf[512];
+    const size_t n = ExportStateString(win, state, buf, sizeof(buf));
+    return std::string(buf, n);
+}
+
+inline bool ImportStateString(
+    ImgWindow& win,
+    ImGui::WindowChromeState& state,
+    const char* str,
+    WindowSanitizeMode sanitizeMode = WindowSanitizeMode::KeepVisibleMargin)
+{
+    if (!str || !*str) return false;
+    bool ok = win.ImportWindowStateString(str, sanitizeMode);
+
+#if defined(IMGEE_WINDOW_CHROME_SERIALIZE_DEFINED)
+    if (ImGui::DeserializeWindowChromeState(str, state)) {
+        ok = true;
+    }
+#else
+    const char* p = str;
+    while (*p) {
+        while (*p == ';' || *p == ' ' || *p == '\t') ++p;
+        if (!*p) break;
+        const char* tokStart = p;
+        while (*p && *p != ';' && *p != '\r' && *p != '\n') ++p;
+        const char* tokEnd = p;
+
+        const char* eq = tokStart;
+        while (eq < tokEnd && *eq != '=') ++eq;
+        if (eq == tokEnd || eq == tokStart) continue;
+
+        const size_t keyLen = static_cast<size_t>(eq - tokStart);
+        const char* val     = eq + 1;
+        const size_t valLen = static_cast<size_t>(tokEnd - val);
+        if (valLen == 0 || valLen >= 64) continue;
+
+        char vbuf[64];
+        std::memcpy(vbuf, val, valLen);
+        vbuf[valLen] = '\0';
+
+        if (keyLen == 5 && std::strncmp(tokStart, "theme", 5) == 0) {
+            state.theme_index = CanonicalChromeThemeFromName(vbuf, state.theme_index);
+            ok = true;
+        } else if (keyLen == 5 && std::strncmp(tokStart, "glass", 5) == 0) {
+            int g = 1;
+            if (std::sscanf(vbuf, "%d", &g) == 1) { state.glass_on = (g != 0); ok = true; }
+        } else if (keyLen == 5 && std::strncmp(tokStart, "alpha", 5) == 0) {
+            float a = 0.95f;
+            if (std::sscanf(vbuf, "%f", &a) == 1 && a >= 0.0f && a <= 1.0f) { state.glass_opacity = a; ok = true; }
+        } else if (keyLen == 3 && std::strncmp(tokStart, "sat", 3) == 0) {
+            float s = 1.00f;
+            if (std::sscanf(vbuf, "%f", &s) == 1 && s >= 0.0f && s <= 1.0f) { state.opaque_saturation = s; ok = true; }
+        } else if (keyLen == 3 && std::strncmp(tokStart, "cur", 3) == 0) {
+            int c = 1;
+            if (std::sscanf(vbuf, "%d", &c) == 1) { state.dynamic_cursors = (c != 0); ok = true; }
+        } else if (keyLen == 4 && std::strncmp(tokStart, "zoom", 4) == 0) {
+            float z = 1.0f;
+            if (std::sscanf(vbuf, "%f", &z) == 1 && z >= 0.25f && z <= 4.0f) { state.SetZoom(z); ok = true; }
+        }
+    }
+#endif
+    win.SetCurrentZoomScale(state.GetZoom());
+    win.SetImgCursorHandling(state.dynamic_cursors);
+    return ok;
 }
 
 } // namespace ImgWindowChrome
@@ -304,6 +503,37 @@ public:
         mChromeThemeApplied            = false;
     }
 
+    /** Exports combined Layer-1 (geometry + 1.0x baseline + anchor + zoom + dock)
+     *  and Layer-2 (theme + glass + opacity + saturation + cursors) state as a
+     *  single newline-free ASCII string. */
+    std::string ExportStateString() const {
+        return ImgWindowChrome::ExportStateString(*this, mChromeState);
+    }
+    size_t ExportStateString(char* outBuf, size_t cap) const {
+        return ImgWindowChrome::ExportStateString(*this, mChromeState, outBuf, cap);
+    }
+
+    /** Restores combined Layer-1 + Layer-2 state from a string produced by ExportStateString(). */
+    bool ImportStateString(
+        const char* str,
+        WindowSanitizeMode sanitizeMode = WindowSanitizeMode::KeepVisibleMargin)
+    {
+        const bool ok = ImgWindowChrome::ImportStateString(*this, mChromeState, str, sanitizeMode);
+        if (ok) {
+            mChromeThemeApplied = false;
+        }
+        return ok;
+    }
+
+    /** Optional automatic Phase-2 Transient Transparent Canvas Expansion for compact
+     *  Widget / Strip windows when the [Gear] configurator or strip popup needs extra headroom. */
+    void SetAutoTransientCanvas(bool enable, int padX = 120, int padBottom = 220) {
+        mAutoTransientCanvas  = enable;
+        mTransientPadX        = (padX >= 0) ? padX : 0;
+        mTransientPadBottom   = (padBottom >= 0) ? padBottom : 0;
+    }
+    bool GetAutoTransientCanvas() const { return mAutoTransientCanvas; }
+
 protected:
     /** Implement your window's body UI here (drawn below the unified chrome bar). */
     virtual void buildContent() = 0;
@@ -338,13 +568,37 @@ protected:
         const ImGui::WindowChromeHost host = ImgWindowChrome::MakeHost(
             *this, IsResizableDecoration(), mScaleOnZoom, WindowAnchor::TopLeft(), mTopRightInset);
 
+#if defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED)
+        // Collapsed Docked tab / auto-hide sensor strip renders compact pill only
+        if (IsDocked()) {
+            ImGui::WindowChromeActions dockAct;
+            ImGui::DrawWindowDockTab(mChromeConfig, host, mChromeState, dockAct);
+            ImgWindowChrome::ApplyActions(*this, mChromeConfig, host, mChromeState, dockAct, true, false);
+            return;
+        }
+#endif
+
         ImGui::DrawWindowChromeBackdrop(host, mChromeState);
         const ImGui::WindowChromeActions act =
             ImGui::DrawWindowChromeBar(mChromeConfig, host, mChromeState);
 
         ImgWindowChrome::ApplyActions(*this, mChromeConfig, host, mChromeState, act, true, false);
 
+        if (mAutoTransientCanvas && IsInsideSim() && !IsDocked()) {
+            bool wantCanvas = mChromeState.configurator_open;
+#if defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED)
+            wantCanvas = wantCanvas || act.want_transient_canvas;
+#endif
+            if (wantCanvas) {
+                RequestTransientCanvasExpansion(mTransientPadX, 0, mTransientPadX, mTransientPadBottom);
+            } else if (IsTransientCanvasExpanded()) {
+                CollapseTransientCanvas();
+            }
+        }
+
+        bool anyChromePersistedChange = false;
         if (act.theme_changed || act.glass_changed || act.opacity_changed) {
+            anyChromePersistedChange = true;
             onChromeAppearanceChanged(
                 mChromeState.theme_index,
                 mChromeState.glass_on,
@@ -352,10 +606,15 @@ protected:
                 mChromeState.opaque_saturation);
         }
         if (act.zoom_committed) {
+            anyChromePersistedChange = true;
             onChromeZoomCommitted(act.to_zoom);
         }
         if (act.cursors_changed) {
+            anyChromePersistedChange = true;
             onChromeCursorsChanged(mChromeState.dynamic_cursors);
+        }
+        if (anyChromePersistedChange) {
+            MarkUserStateDirty();
         }
 
 #if defined(IMGUI_ZOOMABLE_VIEWPORT_H) && !defined(IMGEE_DISABLE_ZOOMABLE_VIEWPORT) && !defined(CONTRIB_DISABLE_ZOOMABLE_VIEWPORT) && !defined(IMGUI_DISABLE_ZOOMABLE_VIEWPORT)
@@ -391,8 +650,11 @@ private:
     ImGui::WindowChromeState  mChromeState;
     bool                      mScaleOnZoom        = true;
     bool                      mUseZoomedViewport  = true;
-    float                     mTopRightInset      = 0.0f;
-    bool                      mChromeThemeApplied = false;
+    float                     mTopRightInset       = 0.0f;
+    bool                      mChromeThemeApplied  = false;
+    bool                      mAutoTransientCanvas = false;
+    int                       mTransientPadX       = 120;
+    int                       mTransientPadBottom  = 220;
 };
 
 #endif // IMGUI_WINDOW_CHROME_H

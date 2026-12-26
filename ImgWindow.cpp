@@ -35,6 +35,9 @@
 #include "ImgWindow.h"
 
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
 #include <XPLMUtilities.h>
 #include <XPLMDataAccess.h>
 #include <XPLMDisplay.h>
@@ -746,6 +749,9 @@ ImgWindow::~ImgWindow()
         }
 #endif
     }
+    if (mAliveToken) {
+        *mAliveToken = false;
+    }
     ImGui::DestroyContext(mImGuiContext);
     if (prevContext && prevContext != mImGuiContext) {
         ImGui::SetCurrentContext(prevContext);
@@ -1216,7 +1222,11 @@ ImgWindow::GetWindowModeInternal() const
 void
 ImgWindow::SetWindowAnchor (WindowAnchor anchor)
 {
-    mWindowAnchor = ClampAnchorNormalized(anchor);
+    const WindowAnchor clamped = ClampAnchorNormalized(anchor);
+    if (clamped != mWindowAnchor) {
+        mWindowAnchor = clamped;
+        MarkUserStateDirty();
+    }
 }
 
 void
@@ -1781,9 +1791,33 @@ ImgWindow::FitToBaselineOrUndo (bool avoidMenuBarConflict,
 void
 ImgWindow::FinishActiveMoveDrag (bool committed)
 {
-    if (!mMoveDragActive) return;
+    if (!mMoveDragActive) {
+        ResetDockDragDwell();
+        mHasDragStartGeom = false;
+        return;
+    }
+    const bool commitDock = committed && mDockDragPreviewActive && mDockDragPreviewTarget.valid &&
+                            mDockConfig.dockable && IsInsideSim() &&
+                            mDockState == WindowDockState::Floating;
+    const DockTarget dockTarget = mDockDragPreviewTarget;
+    const bool hasStartGeom = mHasDragStartGeom;
+    const WindowGeometry startGeom = mDragStartGeom;
+
     mMoveDragActive = false;
+    ResetDockDragDwell();
+    mHasDragStartGeom = false;
+
     onMoveEnd(committed);
+
+    if (commitDock) {
+        if (hasStartGeom && startGeom.Width() > 0 && startGeom.Height() > 0) {
+            mPreDockGeom    = startGeom;
+            mHasPreDockGeom = true;
+        }
+        DockToEdge(dockTarget.edge, dockTarget.edgeFraction, dockTarget.monitorIndex);
+    } else if (committed) {
+        MarkUserStateDirty();
+    }
 }
 
 void
@@ -1816,6 +1850,14 @@ ImgWindow::TrackGeometryAndModeTransitions ()
         ClearFitUndo();
         FinishActiveMoveDrag(false);
 
+        if (curMode != WindowMode::InSim && mDockState != WindowDockState::Floating) {
+            ExitDockForNonInSimMode();
+        } else if (prevMode != WindowMode::InSim && curMode == WindowMode::InSim && mHasSavedDockIntent) {
+            RestoreDockIntentIfSaved();
+            SyncLastAppliedGeometry(2);
+            return;
+        }
+
         // Pop-Out -> Pop-In zoom continuity: if zoomed while popped out, recompute the
         // restored in-sim rect from mLogicalContentW/H * mCurrentZoomScale instead of
         // letting X-Plane snap back to a stale pre-pop-out 100% boxel size.
@@ -1846,8 +1888,9 @@ ImgWindow::TrackGeometryAndModeTransitions ()
         return;
     }
 
-    // Do not latch logical baseline mid-drag while the user is actively dragging a self-resize border.
-    if (dragWhat.isResize()) {
+    // Do not latch logical baseline mid-drag while the user is actively dragging a self-resize border,
+    // or while collapsed to a docked edge tab / sensor strip.
+    if (dragWhat.isResize() || mDockState == WindowDockState::Docked) {
         return;
     }
 
@@ -1881,6 +1924,7 @@ ImgWindow::TrackGeometryAndModeTransitions ()
                     }
                     ClearFitUndo();
                     SyncLastAppliedGeometry(0);
+                    MarkUserStateDirty();
                 }
             }
         }
@@ -1901,6 +1945,7 @@ ImgWindow::TrackGeometryAndModeTransitions ()
                 ClearFitUndo();
                 mLastAppliedW = cur_w;
                 mLastAppliedH = cur_h;
+                MarkUserStateDirty();
             }
         }
     } else if (curMode == WindowMode::VR) {
@@ -1920,6 +1965,7 @@ ImgWindow::TrackGeometryAndModeTransitions ()
                 ClearFitUndo();
                 mLastAppliedW = vrW;
                 mLastAppliedH = vrH;
+                MarkUserStateDirty();
             }
         }
     }
@@ -2212,7 +2258,7 @@ ImgWindow::translateImguiToBoxel(float inX, float inY, int &outX, int &outY)
 bool
 ImgWindow::IsInSelfResizeBorder(int globalX, int globalY) const
 {
-    if (!IsInsideSim() || !bHandleWndResize || mCanvasExpanded) {
+    if (!IsInsideSim() || !bHandleWndResize || mCanvasExpanded || mDockState == WindowDockState::Docked) {
         return false;
     }
     return (globalX <= (mLeft + WND_RESIZE_LEFT_WIDTH) ||
@@ -2253,7 +2299,13 @@ ImgWindow::updateImgui()
     const bool inVR = IsInVR();
     if (!inVR && !IsPoppedOut() && mRight > mLeft && mTop > mBottom) {
         mHasSavedPreVrGeom = true;
-        if (mCanvasExpanded && mRestR > mRestL && mRestT > mRestB) {
+        if (mDockState != WindowDockState::Floating && mHasPreDockGeom &&
+            mPreDockGeom.Width() > 0 && mPreDockGeom.Height() > 0) {
+            mSavedPreVrLeft   = mPreDockGeom.left;
+            mSavedPreVrTop    = mPreDockGeom.top;
+            mSavedPreVrRight  = mPreDockGeom.right;
+            mSavedPreVrBottom = mPreDockGeom.bottom;
+        } else if (mCanvasExpanded && mRestR > mRestL && mRestT > mRestB) {
             mSavedPreVrLeft   = mRestL;
             mSavedPreVrTop    = mRestT;
             mSavedPreVrRight  = mRestR;
@@ -2384,6 +2436,16 @@ ImgWindow::updateImgui()
 #else
                 io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
 #endif
+            }
+        }
+
+        // Advance Monitor-Edge Docking drag-dwell preview and hover-to-peek lifecycle (2D in-sim)
+        if (IsInsideSim()) {
+            if (dragWhat.wnd && mMoveDragActive && mDockConfig.dockable && mDockState == WindowDockState::Floating) {
+                UpdateDockDragDwell(mouseX, mouseY);
+            }
+            if (mDockState == WindowDockState::Docked || mDockState == WindowDockState::PeekExpanded) {
+                UpdateDockedHoverState(isMouseInside, io.DeltaTime);
             }
         }
     } else {
@@ -2746,6 +2808,17 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 if (dragWhat.wnd)
                 {
                     if (!mMoveDragActive) {
+                        if (mDockState == WindowDockState::PeekExpanded) {
+                            // Dragging a peeked drawer tears it smoothly back into Floating mode
+                            const WindowDockState oldSt = mDockState;
+                            mDockState = WindowDockState::Floating;
+                            mWindowAnchor = mPreDockAnchor;
+                            bAllowUnfocusedHover = mPreDockAllowUnfocusedHover;
+                            mHasSavedDockIntent = false;
+                            onDockStateChanged(oldSt, WindowDockState::Floating);
+                        }
+                        mDragStartGeom = WindowGeometry(mLeft, mTop, mRight, mBottom);
+                        mHasDragStartGeom = true;
                         mMoveDragActive = true;
                         onMoveStart();
                     }
@@ -2798,6 +2871,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 lastMouseDragX = x;
                 lastMouseDragY = y;
                 if (dragWhat.wnd && mMoveDragActive) {
+                    if (mDockConfig.dockable && mDockState == WindowDockState::Floating) {
+                        UpdateDockDragDwell(x, y);
+                    }
                     onMoveDrag();
                 }
             }
@@ -2833,6 +2909,7 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             dragWhat.clear();
             if ((button == 0 || bCanMove) &&  // left button OR right-drag (if move allowed)
                 IsInsideSim() &&            // floating window in simulator
+                mDockState != WindowDockState::Docked && // never drag a collapsed dock tab off its bezel
                 loc_x >= 0 && loc_y >= 0)   // valid local position
             {
                 // Shall we drag the entire window?
@@ -2954,6 +3031,7 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                         mLastAppliedW = new_w;
                         mLastAppliedH = new_h;
                         mSettleFramesRemaining = 2;
+                        MarkUserStateDirty();
                     }
                 }
             }
@@ -3432,8 +3510,11 @@ ImgWindow::moveForVR()
     if (gVrEnabledRef != nullptr && XPLMGetDatai(gVrEnabledRef)) {
         if (!IsInVR()) {
             if (IsInsideSim()) {
+                if (mDockState != WindowDockState::Floating) {
+                    ExitDockForNonInSimMode();
+                }
                 int l = 0, t = 0, r = 0, b = 0;
-                GetWindowGeometry(l, t, r, b);
+                GetRestingWindowGeometry(l, t, r, b);
                 if (r > l && t > b) {
                     mHasSavedPreVrGeom = true;
                     mSavedPreVrLeft    = l;
@@ -3479,6 +3560,9 @@ ImgWindow::moveForVR()
 
             ClampGeometryToScreen(l, t, r, b, minWidth, minHeight, maxWidth, maxHeight, topMargin);
             SetWindowGeometry(l, t, r, b);
+            if (mHasSavedDockIntent) {
+                RestoreDockIntentIfSaved();
+            }
         }
     }
 }
@@ -3731,6 +3815,15 @@ ImgWindow::CollapseTransientCanvas()
 void
 ImgWindow::GetRestingWindowGeometry(int& left, int& top, int& right, int& bottom) const
 {
+    if (mDockState != WindowDockState::Floating && mHasPreDockGeom &&
+        mPreDockGeom.Width() > 0 && mPreDockGeom.Height() > 0)
+    {
+        left   = mPreDockGeom.left;
+        top    = mPreDockGeom.top;
+        right  = mPreDockGeom.right;
+        bottom = mPreDockGeom.bottom;
+        return;
+    }
     if (mCanvasExpanded && mRestR > mRestL && mRestT > mRestB) {
         left   = mRestL;
         top    = mRestT;
@@ -3739,6 +3832,1030 @@ ImgWindow::GetRestingWindowGeometry(int& left, int& top, int& right, int& bottom
         return;
     }
     GetWindowGeometry(left, top, right, bottom);
+}
+
+// ============================================================================
+// Monitor-Edge Docking Implementation (Edge-Docking-RFC.md)
+// ============================================================================
+
+std::vector<MonitorBounds>
+ImgWindow::GetAllMonitorsGlobal()
+{
+    std::vector<MonitorBounds> out;
+    const std::vector<GlobalMonitorInfo> raw = QueryGlobalMonitors();
+    out.reserve(raw.size());
+    for (const auto& m : raw) {
+        MonitorBounds mb;
+        mb.index  = m.index;
+        mb.left   = m.l;
+        mb.top    = m.t;
+        mb.right  = m.r;
+        mb.bottom = m.b;
+        mb.isMain = m.isMain;
+        out.push_back(mb);
+    }
+    if (out.empty()) {
+        int l = 0, t = 0, r = 0, b = 0;
+        XPLMGetScreenBoundsGlobal(&l, &t, &r, &b);
+        if (r > l && t > b) {
+            MonitorBounds mb;
+            mb.index  = 0;
+            mb.left   = l;
+            mb.top    = t;
+            mb.right  = r;
+            mb.bottom = b;
+            mb.isMain = true;
+            out.push_back(mb);
+        }
+    }
+    return out;
+}
+
+bool
+ImgWindow::IsTrueOuterEdge(
+    const std::vector<MonitorBounds>& monitors,
+    int monitorIndex,
+    DockEdge edge,
+    int coordAlongEdge,
+    int seamTol)
+{
+    if (edge == DockEdge::None || monitors.empty()) {
+        return false;
+    }
+    const MonitorBounds* target = nullptr;
+    for (const auto& m : monitors) {
+        if (m.index == monitorIndex) {
+            target = &m;
+            break;
+        }
+    }
+    if (!target) {
+        return false;
+    }
+
+    for (const auto& other : monitors) {
+        if (&other == target) {
+            continue;
+        }
+        switch (edge) {
+            case DockEdge::Right:
+                if (other.left <= target->right + seamTol &&
+                    other.right > target->right &&
+                    coordAlongEdge >= other.bottom &&
+                    coordAlongEdge <= other.top)
+                {
+                    return false;
+                }
+                break;
+            case DockEdge::Left:
+                if (other.right >= target->left - seamTol &&
+                    other.left < target->left &&
+                    coordAlongEdge >= other.bottom &&
+                    coordAlongEdge <= other.top)
+                {
+                    return false;
+                }
+                break;
+            case DockEdge::Top:
+                if (other.bottom <= target->top + seamTol &&
+                    other.top > target->top &&
+                    coordAlongEdge >= other.left &&
+                    coordAlongEdge <= other.right)
+                {
+                    return false;
+                }
+                break;
+            case DockEdge::Bottom:
+                if (other.top >= target->bottom - seamTol &&
+                    other.bottom < target->bottom &&
+                    coordAlongEdge >= other.left &&
+                    coordAlongEdge <= other.right)
+                {
+                    return false;
+                }
+                break;
+            case DockEdge::None:
+                return false;
+        }
+    }
+    return true;
+}
+
+namespace {
+static WindowGeometry BuildDockEdgeRect(
+    const MonitorBounds& mon,
+    DockEdge edge,
+    float edgeFraction,
+    int thickness,
+    int length,
+    int mainTopMargin)
+{
+    const float frac = ImClamp(edgeFraction, 0.0f, 1.0f);
+    const int effTop = mon.isMain ? (mon.top - (std::max)(0, mainTopMargin)) : mon.top;
+    const int effH   = (std::max)(1, effTop - mon.bottom);
+    const int effW   = (std::max)(1, mon.right - mon.left);
+    const int thick  = (std::max)(4, thickness);
+
+    if (edge == DockEdge::Left || edge == DockEdge::Right) {
+        const int len = (std::min)(effH, (std::max)(24, length));
+        // frac 0.0 = top, 1.0 = bottom
+        const int centerY = effTop - static_cast<int>(std::round(frac * static_cast<float>(effH)));
+        int t = centerY + len / 2;
+        int b = t - len;
+        if (t > effTop)     { t = effTop;     b = t - len; }
+        if (b < mon.bottom) { b = mon.bottom; t = b + len; }
+        if (edge == DockEdge::Left) {
+            return WindowGeometry(mon.left, t, (std::min)(mon.right, mon.left + thick), b);
+        }
+        return WindowGeometry((std::max)(mon.left, mon.right - thick), t, mon.right, b);
+    } else {
+        const int len = (std::min)(effW, (std::max)(24, length));
+        // frac 0.0 = left, 1.0 = right
+        const int centerX = mon.left + static_cast<int>(std::round(frac * static_cast<float>(effW)));
+        int l = centerX - len / 2;
+        int r = l + len;
+        if (l < mon.left)  { l = mon.left;  r = l + len; }
+        if (r > mon.right) { r = mon.right; l = r - len; }
+        if (edge == DockEdge::Top) {
+            return WindowGeometry(l, effTop, r, (std::max)(mon.bottom, effTop - thick));
+        }
+        return WindowGeometry(l, (std::min)(effTop, mon.bottom + thick), r, mon.bottom);
+    }
+}
+} // namespace
+
+DockTarget
+ImgWindow::FindNearestOuterDockEdge(
+    const std::vector<MonitorBounds>& monitors,
+    int globalX, int globalY,
+    int snapMargin,
+    bool allowMainTopAutoHide,
+    int tabThickness,
+    int tabLength,
+    int mainTopMargin)
+{
+    DockTarget best{};
+    if (monitors.empty()) {
+        return best;
+    }
+    const int margin = (std::max)(1, snapMargin);
+    const int topMar = (mainTopMargin >= 0) ? mainTopMargin : (IsSimulatorFullScreen() ? GetTopMenuBarMargin() : 0);
+
+    // Find monitor containing (or closest to) globalX, globalY
+    const MonitorBounds* mon = nullptr;
+    long long bestDistSq = -1;
+    for (const auto& m : monitors) {
+        const long long dx = (globalX < m.left)   ? (m.left - globalX)   : ((globalX > m.right) ? (globalX - m.right) : 0);
+        const long long dy = (globalY < m.bottom) ? (m.bottom - globalY) : ((globalY > m.top)   ? (globalY - m.top)   : 0);
+        const long long d2 = dx * dx + dy * dy;
+        if (!mon || d2 < bestDistSq) {
+            mon = &m;
+            bestDistSq = d2;
+        }
+    }
+    if (!mon || bestDistSq > static_cast<long long>(margin) * static_cast<long long>(margin)) {
+        return best;
+    }
+
+    const int effTop = mon->isMain ? (mon->top - topMar) : mon->top;
+    const int effH   = (std::max)(1, effTop - mon->bottom);
+    const int effW   = (std::max)(1, mon->right - mon->left);
+
+    struct Cand { DockEdge edge; int dist; int coordAlong; float frac; };
+    const int clampedY = ImClamp(globalY, mon->bottom, effTop);
+    const int clampedX = ImClamp(globalX, mon->left, mon->right);
+    const float fracY  = ImClamp(static_cast<float>(effTop - clampedY) / static_cast<float>(effH), 0.0f, 1.0f);
+    const float fracX  = ImClamp(static_cast<float>(clampedX - mon->left) / static_cast<float>(effW), 0.0f, 1.0f);
+
+    const Cand cands[4] = {
+        { DockEdge::Left,   std::abs(globalX - mon->left),   clampedY, fracY },
+        { DockEdge::Right,  std::abs(mon->right - globalX),  clampedY, fracY },
+        { DockEdge::Top,    std::abs(effTop - globalY),      clampedX, fracX },
+        { DockEdge::Bottom, std::abs(globalY - mon->bottom), clampedX, fracX }
+    };
+
+    int bestDist = margin + 1;
+    for (int i = 0; i < 4; ++i) {
+        const Cand& c = cands[i];
+        if (c.dist > margin || c.dist >= bestDist) {
+            continue;
+        }
+        // Main-Monitor top menu-bar protection for AutoHideUntilHover
+        if (c.edge == DockEdge::Top && mon->isMain && topMar > 0 && !allowMainTopAutoHide) {
+            continue;
+        }
+        if (!IsTrueOuterEdge(monitors, mon->index, c.edge, c.coordAlong)) {
+            continue;
+        }
+        bestDist          = c.dist;
+        best.valid        = true;
+        best.edge         = c.edge;
+        best.monitorIndex = mon->index;
+        best.edgeFraction = c.frac;
+        best.previewRect  = BuildDockEdgeRect(*mon, c.edge, c.frac, tabThickness, tabLength, topMar);
+    }
+
+    return best;
+}
+
+DockTarget
+ImgWindow::FindNearestOuterDockEdge(
+    int globalX, int globalY,
+    int snapMargin,
+    bool allowMainTopAutoHide,
+    int tabThickness,
+    int tabLength)
+{
+    return FindNearestOuterDockEdge(
+        GetAllMonitorsGlobal(),
+        globalX, globalY,
+        snapMargin,
+        allowMainTopAutoHide,
+        tabThickness, tabLength,
+        IsSimulatorFullScreen() ? GetTopMenuBarMargin() : 0);
+}
+
+void
+ImgWindow::SetDockConfig(const DockConfig& cfg)
+{
+    const bool wasDocked = (mDockState != WindowDockState::Floating);
+    const bool prefsChanged =
+        (cfg.visibility != mDockConfig.visibility) ||
+        (cfg.expand_mode != mDockConfig.expand_mode) ||
+        (cfg.dockable != mDockConfig.dockable);
+    mDockConfig = cfg;
+    if (!mDockConfig.dockable && wasDocked) {
+        UndockToFloating();
+        return;
+    }
+    if (mDockState == WindowDockState::Docked && mDockedEdge != DockEdge::None) {
+        // Re-apply tab/sensor strip geometry for updated visibility/dimensions
+        const std::vector<MonitorBounds> mons = GetAllMonitorsGlobal();
+        const MonitorBounds* mon = nullptr;
+        for (const auto& m : mons) {
+            if (m.index == mDockedMonitorIndex) { mon = &m; break; }
+        }
+        if (!mon && !mons.empty()) mon = &mons[0];
+        if (mon && mWindowID) {
+            bool useSensor = false;
+            const WindowGeometry rect = ComputeDockedTabRect(*mon, mDockedEdge, mDockedEdgeFraction, useSensor);
+            const int tw = rect.Width();
+            const int th = rect.Height();
+            const int tmpMinW = (std::min)(minWidth, tw);
+            const int tmpMinH = (std::min)(minHeight, th);
+            const int tmpMaxW = (maxWidth > 0 && maxWidth < tw) ? tw : maxWidth;
+            const int tmpMaxH = (maxHeight > 0 && maxHeight < th) ? th : maxHeight;
+            XPLMSetWindowResizingLimits(mWindowID, tmpMinW, tmpMinH, tmpMaxW, tmpMaxH);
+            SetWindowGeometry(rect.left, rect.top, rect.right, rect.bottom);
+            SyncLastAppliedGeometry(2);
+        }
+    }
+    if (prefsChanged && mDockConfig.dockable) {
+        MarkUserStateDirty();
+    }
+}
+
+WindowGeometry
+ImgWindow::ComputeDockedTabRect(
+    const MonitorBounds& mon,
+    DockEdge edge,
+    float edgeFraction,
+    bool& outUseSensorStrip) const
+{
+    const int topMar = IsSimulatorFullScreen() ? GetTopMenuBarMargin() : 0;
+    // Main-Monitor top menu-bar protection: never place an invisible AutoHide sensor
+    // inside X-Plane's top menu bar trigger zone (fall back to AlwaysShowTab below bar).
+    const bool blockAutoHideTop = (edge == DockEdge::Top && mon.isMain && topMar > 0);
+    outUseSensorStrip = (mDockConfig.visibility == DockVisibility::AutoHideUntilHover) && !blockAutoHideTop;
+    const int thickness = outUseSensorStrip ? (std::max)(4, mDockConfig.sensor_thickness)
+                                            : (std::max)(16, mDockConfig.tab_thickness);
+    const int length    = (std::max)(32, mDockConfig.tab_length);
+    return BuildDockEdgeRect(mon, edge, edgeFraction, thickness, length, topMar);
+}
+
+WindowGeometry
+ImgWindow::ComputePeekExpandedRect(
+    const MonitorBounds& mon,
+    DockEdge edge,
+    float edgeFraction,
+    int targetW,
+    int targetH) const
+{
+    const int topMar = IsSimulatorFullScreen() ? GetTopMenuBarMargin() : 0;
+    const int effTop = mon.isMain ? (mon.top - topMar) : mon.top;
+    const int effH   = (std::max)(1, effTop - mon.bottom);
+    const int effW   = (std::max)(1, mon.right - mon.left);
+    const int w      = (std::min)(effW, (std::max)(64, targetW));
+    const int h      = (std::min)(effH, (std::max)(48, targetH));
+    const float frac = ImClamp(edgeFraction, 0.0f, 1.0f);
+
+    if (edge == DockEdge::Left || edge == DockEdge::Right) {
+        const int centerY = effTop - static_cast<int>(std::round(frac * static_cast<float>(effH)));
+        int t = centerY + h / 2;
+        int b = t - h;
+        if (t > effTop)     { t = effTop;     b = t - h; }
+        if (b < mon.bottom) { b = mon.bottom; t = b + h; }
+        if (edge == DockEdge::Left) {
+            return WindowGeometry(mon.left, t, mon.left + w, b);
+        }
+        return WindowGeometry(mon.right - w, t, mon.right, b);
+    } else {
+        const int centerX = mon.left + static_cast<int>(std::round(frac * static_cast<float>(effW)));
+        int l = centerX - w / 2;
+        int r = l + w;
+        if (l < mon.left)  { l = mon.left;  r = l + w; }
+        if (r > mon.right) { r = mon.right; l = r - w; }
+        if (edge == DockEdge::Top) {
+            return WindowGeometry(l, effTop, r, effTop - h);
+        }
+        return WindowGeometry(l, mon.bottom + h, r, mon.bottom);
+    }
+}
+
+bool
+ImgWindow::DockToEdge(DockEdge edge, float edgeFraction, int monitorIndex)
+{
+    if (!mWindowID || !IsInsideSim() || mPreferredLayer == xplm_WindowLayerFlightOverlay ||
+        edge == DockEdge::None)
+    {
+        return false;
+    }
+
+    const std::vector<MonitorBounds> mons = GetAllMonitorsGlobal();
+    if (mons.empty()) {
+        return false;
+    }
+
+    // Resolve target monitor
+    const MonitorBounds* mon = nullptr;
+    if (monitorIndex >= 0) {
+        for (const auto& m : mons) {
+            if (m.index == monitorIndex) { mon = &m; break; }
+        }
+    }
+    if (!mon) {
+        int wl = 0, wt = 0, wr = 0, wb = 0;
+        GetRestingWindowGeometry(wl, wt, wr, wb);
+        const int cx = (wl + wr) / 2;
+        const int cy = (wb + wt) / 2;
+        long long bestD2 = -1;
+        for (const auto& m : mons) {
+            const long long dx = (cx < m.left)   ? (m.left - cx)   : ((cx > m.right) ? (cx - m.right) : 0);
+            const long long dy = (cy < m.bottom) ? (m.bottom - cy) : ((cy > m.top)   ? (cy - m.top)   : 0);
+            const long long d2 = dx * dx + dy * dy;
+            if (!mon || d2 < bestD2) {
+                mon = &m;
+                bestD2 = d2;
+            }
+        }
+    }
+    if (!mon) {
+        return false;
+    }
+
+    if (mCanvasExpanded) {
+        CollapseTransientCanvas();
+    }
+
+    const WindowDockState oldState = mDockState;
+    if (oldState == WindowDockState::Floating) {
+        if (!mHasPreDockGeom) {
+            int rl = 0, rt = 0, rr = 0, rb = 0;
+            GetRestingWindowGeometry(rl, rt, rr, rb);
+            if (rr > rl && rt > rb) {
+                mPreDockGeom    = WindowGeometry(rl, rt, rr, rb);
+                mHasPreDockGeom = true;
+            }
+        }
+        mPreDockAnchor              = mWindowAnchor;
+        mPreDockAllowUnfocusedHover = bAllowUnfocusedHover;
+    }
+
+    mDockedEdge         = edge;
+    mDockedMonitorIndex = mon->index;
+    mDockedEdgeFraction = ImClamp(edgeFraction, 0.0f, 1.0f);
+    mDockState          = WindowDockState::Docked;
+    mDockUnhoverTimer   = 0.0f;
+    mHasSavedDockIntent = false;
+
+    // Enable occlusion-safe unfocused hover while docked so hover-to-peek wakes reliably
+    bAllowUnfocusedHover = true;
+
+    bool useSensor = false;
+    const WindowGeometry rect = ComputeDockedTabRect(*mon, mDockedEdge, mDockedEdgeFraction, useSensor);
+    const int tw = rect.Width();
+    const int th = rect.Height();
+    const int tmpMinW = (std::min)(minWidth, tw);
+    const int tmpMinH = (std::min)(minHeight, th);
+    const int tmpMaxW = (maxWidth > 0 && maxWidth < tw) ? tw : maxWidth;
+    const int tmpMaxH = (maxHeight > 0 && maxHeight < th) ? th : maxHeight;
+    XPLMSetWindowResizingLimits(mWindowID, tmpMinW, tmpMinH, tmpMaxW, tmpMaxH);
+    SetWindowGeometry(rect.left, rect.top, rect.right, rect.bottom);
+    SyncLastAppliedGeometry(2);
+
+    if (oldState != WindowDockState::Docked) {
+        onDockStateChanged(oldState, WindowDockState::Docked);
+    }
+    MarkUserStateDirty();
+    return true;
+}
+
+bool
+ImgWindow::ExpandDockedPeek()
+{
+    if (!mWindowID || !IsInsideSim() || mDockState != WindowDockState::Docked ||
+        mDockedEdge == DockEdge::None)
+    {
+        return false;
+    }
+
+    const std::vector<MonitorBounds> mons = GetAllMonitorsGlobal();
+    const MonitorBounds* mon = nullptr;
+    for (const auto& m : mons) {
+        if (m.index == mDockedMonitorIndex) { mon = &m; break; }
+    }
+    if (!mon && !mons.empty()) mon = &mons[0];
+    if (!mon) return false;
+
+    const int targetW = (mHasPreDockGeom && mPreDockGeom.Width()  > 0) ? mPreDockGeom.Width()  : (std::max)(minWidth, 360);
+    const int targetH = (mHasPreDockGeom && mPreDockGeom.Height() > 0) ? mPreDockGeom.Height() : (std::max)(minHeight, 260);
+    const WindowGeometry peekRect = ComputePeekExpandedRect(*mon, mDockedEdge, mDockedEdgeFraction, targetW, targetH);
+
+    // Set edge-aligned anchor while peeked so in-drawer zoom/resize stays flush to the bezel
+    switch (mDockedEdge) {
+        case DockEdge::Left:   mWindowAnchor = WindowAnchor::CenterLeft();   break;
+        case DockEdge::Right:  mWindowAnchor = WindowAnchor::CenterRight();  break;
+        case DockEdge::Top:    mWindowAnchor = WindowAnchor::TopCenter();    break;
+        case DockEdge::Bottom: mWindowAnchor = WindowAnchor::BottomCenter(); break;
+        case DockEdge::None:   break;
+    }
+
+    mDockState        = WindowDockState::PeekExpanded;
+    mDockUnhoverTimer = 0.0f;
+
+    XPLMSetWindowResizingLimits(mWindowID, minWidth, minHeight, maxWidth, maxHeight);
+    SetWindowGeometry(peekRect.left, peekRect.top, peekRect.right, peekRect.bottom);
+    SyncLastAppliedGeometry(2);
+    BringWindowToFront();
+
+    onDockStateChanged(WindowDockState::Docked, WindowDockState::PeekExpanded);
+    return true;
+}
+
+bool
+ImgWindow::CollapseDockedPeek()
+{
+    if (!mWindowID || mDockState != WindowDockState::PeekExpanded) {
+        return false;
+    }
+    if (mCanvasExpanded) {
+        CollapseTransientCanvas();
+    }
+    const std::vector<MonitorBounds> mons = GetAllMonitorsGlobal();
+    const MonitorBounds* mon = nullptr;
+    for (const auto& m : mons) {
+        if (m.index == mDockedMonitorIndex) { mon = &m; break; }
+    }
+    if (!mon && !mons.empty()) mon = &mons[0];
+    if (!mon) {
+        return UndockToFloating();
+    }
+
+    mDockState        = WindowDockState::Docked;
+    mDockUnhoverTimer = 0.0f;
+
+    bool useSensor = false;
+    const WindowGeometry rect = ComputeDockedTabRect(*mon, mDockedEdge, mDockedEdgeFraction, useSensor);
+    const int tw = rect.Width();
+    const int th = rect.Height();
+    const int tmpMinW = (std::min)(minWidth, tw);
+    const int tmpMinH = (std::min)(minHeight, th);
+    const int tmpMaxW = (maxWidth > 0 && maxWidth < tw) ? tw : maxWidth;
+    const int tmpMaxH = (maxHeight > 0 && maxHeight < th) ? th : maxHeight;
+    XPLMSetWindowResizingLimits(mWindowID, tmpMinW, tmpMinH, tmpMaxW, tmpMaxH);
+    SetWindowGeometry(rect.left, rect.top, rect.right, rect.bottom);
+    SyncLastAppliedGeometry(2);
+
+    onDockStateChanged(WindowDockState::PeekExpanded, WindowDockState::Docked);
+    return true;
+}
+
+bool
+ImgWindow::UndockToFloating()
+{
+    if (mDockState == WindowDockState::Floating) {
+        return false;
+    }
+    if (mCanvasExpanded) {
+        CollapseTransientCanvas();
+    }
+
+    const WindowDockState oldState = mDockState;
+    mDockState           = WindowDockState::Floating;
+    mDockedEdge          = DockEdge::None;
+    mDockedMonitorIndex  = -1;
+    mDockUnhoverTimer    = 0.0f;
+    mHasSavedDockIntent  = false;
+    mWindowAnchor        = mPreDockAnchor;
+    bAllowUnfocusedHover = mPreDockAllowUnfocusedHover;
+
+    if (mWindowID) {
+        XPLMSetWindowResizingLimits(mWindowID, minWidth, minHeight, maxWidth, maxHeight);
+        if (IsInsideSim() && mHasPreDockGeom && mPreDockGeom.Width() > 0 && mPreDockGeom.Height() > 0) {
+            const WindowGeometry safe = WindowGeometry::Sanitize(
+                mPreDockGeom.left, mPreDockGeom.top, mPreDockGeom.right, mPreDockGeom.bottom,
+                mPreDockGeom.Width(), mPreDockGeom.Height(),
+                40, WindowSanitizeMode::KeepVisibleMargin, mDecoration);
+            SetWindowGeometry(safe.left, safe.top, safe.right, safe.bottom);
+            SyncLastAppliedGeometry(2);
+        }
+    }
+    mHasPreDockGeom = false;
+
+    onDockStateChanged(oldState, WindowDockState::Floating);
+    MarkUserStateDirty();
+    return true;
+}
+
+void
+ImgWindow::UpdateDockDragDwell(int globalMouseX, int globalMouseY)
+{
+    const bool allowMainTop = (mDockConfig.visibility != DockVisibility::AutoHideUntilHover);
+    const DockTarget cand = FindNearestOuterDockEdge(
+        globalMouseX, globalMouseY,
+        mDockConfig.drag_snap_margin,
+        allowMainTop,
+        mDockConfig.tab_thickness,
+        mDockConfig.tab_length);
+
+    if (!cand.valid) {
+        ResetDockDragDwell();
+        return;
+    }
+
+    const float now = XPLMGetElapsedTime();
+    const bool sameEdge = (cand.edge == mDockDragDwellEdge && cand.monitorIndex == mDockDragDwellMonIdx);
+    const bool lowVel   = (std::abs(globalMouseX - mDockDragDwellX) <= 3 &&
+                           std::abs(globalMouseY - mDockDragDwellY) <= 3);
+
+    if (!sameEdge || mDockDragDwellStart < 0.0f) {
+        mDockDragDwellStart    = now;
+        mDockDragDwellX        = globalMouseX;
+        mDockDragDwellY        = globalMouseY;
+        mDockDragDwellEdge     = cand.edge;
+        mDockDragDwellMonIdx   = cand.monitorIndex;
+        mDockDragPreviewActive = false;
+        mDockDragPreviewTarget = DockTarget{};
+        return;
+    }
+
+    if (!lowVel) {
+        // Still along the same edge, moving rapidly: reset dwell start unless already armed
+        mDockDragDwellX = globalMouseX;
+        mDockDragDwellY = globalMouseY;
+        if (mDockDragPreviewActive) {
+            mDockDragPreviewTarget = cand;
+        } else {
+            mDockDragDwellStart = now;
+        }
+        return;
+    }
+
+    if ((now - mDockDragDwellStart) >= mDockConfig.drag_dwell_sec) {
+        mDockDragPreviewActive = true;
+        mDockDragPreviewTarget = cand;
+    }
+}
+
+void
+ImgWindow::ResetDockDragDwell()
+{
+    mDockDragPreviewActive = false;
+    mDockDragPreviewTarget = DockTarget{};
+    mDockDragDwellStart    = -1.0f;
+    mDockDragDwellEdge     = DockEdge::None;
+    mDockDragDwellMonIdx   = -1;
+}
+
+void
+ImgWindow::UpdateDockedHoverState(bool isMouseInside, float deltaTime)
+{
+    if (mDockConfig.expand_mode != DockExpandMode::EdgeDrawerHoverPeek) {
+        mDockUnhoverTimer = 0.0f;
+        return;
+    }
+
+    if (mDockState == WindowDockState::Docked) {
+        if (isMouseInside) {
+            ExpandDockedPeek();
+        }
+        return;
+    }
+
+    if (mDockState == WindowDockState::PeekExpanded) {
+        const bool popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        const bool collapseLocked = mDockPeekCollapseLocked || popupOpen ||
+                                    IsActiveImGuiMouseDrag() || (bool)dragWhat || mCanvasExpanded;
+        if (isMouseInside || collapseLocked) {
+            mDockUnhoverTimer = 0.0f;
+        } else {
+            mDockUnhoverTimer += (deltaTime > 0.0f) ? deltaTime : (1.0f / 60.0f);
+            if (mDockUnhoverTimer >= mDockConfig.hover_collapse_delay_sec) {
+                CollapseDockedPeek();
+            }
+        }
+    }
+}
+
+void
+ImgWindow::ExitDockForNonInSimMode()
+{
+    if (mDockState == WindowDockState::Floating) {
+        return;
+    }
+    const WindowDockState oldState = mDockState;
+    mHasSavedDockIntent      = true;
+    mSavedDockIntentEdge     = mDockedEdge;
+    mSavedDockIntentMonIdx   = mDockedMonitorIndex;
+    mSavedDockIntentFraction = mDockedEdgeFraction;
+
+    mDockState           = WindowDockState::Floating;
+    mDockUnhoverTimer    = 0.0f;
+    mWindowAnchor        = mPreDockAnchor;
+    bAllowUnfocusedHover = mPreDockAllowUnfocusedHover;
+
+    if (mWindowID) {
+        XPLMSetWindowResizingLimits(mWindowID, minWidth, minHeight, maxWidth, maxHeight);
+    }
+    onDockStateChanged(oldState, WindowDockState::Floating);
+}
+
+void
+ImgWindow::RestoreDockIntentIfSaved()
+{
+    if (!mHasSavedDockIntent || !mDockConfig.dockable || !IsInsideSim()) {
+        return;
+    }
+    const DockEdge edge = mSavedDockIntentEdge;
+    const int monIdx    = mSavedDockIntentMonIdx;
+    const float frac    = mSavedDockIntentFraction;
+    mHasSavedDockIntent = false;
+    if (edge != DockEdge::None) {
+        const bool prevSuppress = mSuppressDirtyNotify;
+        mSuppressDirtyNotify = true;
+        DockToEdge(edge, frac, monIdx);
+        mSuppressDirtyNotify = prevSuppress;
+    }
+}
+
+// ============================================================================
+// Canonical Window Persistence Snapshot, Single-Line Codec & Dirty Signal
+// ============================================================================
+
+void
+ImgWindow::MarkUserStateDirty()
+{
+    if (mSuppressDirtyNotify) {
+        return;
+    }
+    mUserStateDirty = true;
+    onUserStateChanged();
+    if (mOnUserStateChangedCb) {
+        mOnUserStateChangedCb();
+    }
+}
+
+WindowPersistenceState
+ImgWindow::ExportWindowState() const
+{
+    WindowPersistenceState st;
+    st.version = 1;
+
+    if (IsInVR()) {
+        GetWindowGeometryVR(st.vrWidth, st.vrHeight);
+        if (mHasSavedPreVrGeom && mSavedPreVrRight > mSavedPreVrLeft && mSavedPreVrTop > mSavedPreVrBottom) {
+            st.geom    = WindowGeometry(mSavedPreVrLeft, mSavedPreVrTop, mSavedPreVrRight, mSavedPreVrBottom);
+            st.hasGeom = true;
+        }
+    } else if (IsInsideSim()) {
+        int l = 0, t = 0, r = 0, b = 0;
+        GetRestingWindowGeometry(l, t, r, b);
+        if (r > l && t > b) {
+            st.geom    = WindowGeometry(l, t, r, b);
+            st.hasGeom = true;
+        }
+    } else if (mHasSavedPreVrGeom && mSavedPreVrRight > mSavedPreVrLeft && mSavedPreVrTop > mSavedPreVrBottom) {
+        st.geom    = WindowGeometry(mSavedPreVrLeft, mSavedPreVrTop, mSavedPreVrRight, mSavedPreVrBottom);
+        st.hasGeom = true;
+    }
+
+    st.logicalContentW = mLogicalContentW;
+    st.logicalContentH = mLogicalContentH;
+    st.anchor          = (mDockState != WindowDockState::Floating) ? mPreDockAnchor : mWindowAnchor;
+    st.zoomScale       = mCurrentZoomScale;
+
+    st.dock.visibility = mDockConfig.visibility;
+    st.dock.expandMode = mDockConfig.expand_mode;
+    if (mDockState != WindowDockState::Floating) {
+        st.dock.state        = WindowDockState::Docked; // PeekExpanded always restores as Docked
+        st.dock.edge         = mDockedEdge;
+        st.dock.monitorIndex = mDockedMonitorIndex;
+        st.dock.edgeFraction = mDockedEdgeFraction;
+    } else if (mHasSavedDockIntent) {
+        st.dock.state        = WindowDockState::Docked;
+        st.dock.edge         = mSavedDockIntentEdge;
+        st.dock.monitorIndex = mSavedDockIntentMonIdx;
+        st.dock.edgeFraction = mSavedDockIntentFraction;
+    } else {
+        st.dock.state        = WindowDockState::Floating;
+        st.dock.edge         = DockEdge::None;
+        st.dock.monitorIndex = -1;
+        st.dock.edgeFraction = 0.5f;
+    }
+    return st;
+}
+
+bool
+ImgWindow::ImportWindowState(const WindowPersistenceState& state, WindowSanitizeMode sanitizeMode)
+{
+    const bool prevSuppress = mSuppressDirtyNotify;
+    mSuppressDirtyNotify = true;
+
+    if (mDockState != WindowDockState::Floating) {
+        UndockToFloating();
+    }
+    if (mCanvasExpanded) {
+        CollapseTransientCanvas();
+    }
+
+    mWindowAnchor = ClampAnchorNormalized(state.anchor);
+    if (state.zoomScale > 0.05f && state.zoomScale <= 8.0f) {
+        mCurrentZoomScale = state.zoomScale;
+    }
+    if (state.logicalContentW > 0 && state.logicalContentH > 0) {
+        mLogicalContentW          = state.logicalContentW;
+        mLogicalContentH          = state.logicalContentH;
+        mHasLockedContentBaseline = true;
+    }
+
+    if (state.hasGeom && state.geom.Width() > 0 && state.geom.Height() > 0) {
+        const WindowGeometry safe = WindowGeometry::Sanitize(
+            state.geom.left, state.geom.top, state.geom.right, state.geom.bottom,
+            state.geom.Width(), state.geom.Height(),
+            40, sanitizeMode, mDecoration);
+        mHasSavedPreVrGeom = true;
+        mSavedPreVrLeft    = safe.left;
+        mSavedPreVrTop     = safe.top;
+        mSavedPreVrRight   = safe.right;
+        mSavedPreVrBottom  = safe.bottom;
+        if (IsInsideSim() && mWindowID) {
+            SetWindowGeometry(safe.left, safe.top, safe.right, safe.bottom);
+            SyncLastAppliedGeometry(2);
+        }
+    }
+
+    if (IsInVR() && mWindowID && state.vrWidth > 0 && state.vrHeight > 0) {
+        SetWindowGeometryVR(state.vrWidth, state.vrHeight);
+        SyncLastAppliedGeometry(2);
+    }
+
+    mDockConfig.visibility  = state.dock.visibility;
+    mDockConfig.expand_mode = state.dock.expandMode;
+
+    if (state.dock.state == WindowDockState::Docked && state.dock.edge != DockEdge::None) {
+        if (mDockConfig.dockable && IsInsideSim()) {
+            DockToEdge(state.dock.edge, state.dock.edgeFraction, state.dock.monitorIndex);
+        } else if (mDockConfig.dockable) {
+            mHasSavedDockIntent      = true;
+            mSavedDockIntentEdge     = state.dock.edge;
+            mSavedDockIntentMonIdx   = state.dock.monitorIndex;
+            mSavedDockIntentFraction = ImClamp(state.dock.edgeFraction, 0.0f, 1.0f);
+        }
+    }
+
+    mSuppressDirtyNotify = prevSuppress;
+    return true;
+}
+
+namespace {
+static char DockEdgeToChar(DockEdge e)
+{
+    switch (e) {
+        case DockEdge::Left:   return 'L';
+        case DockEdge::Right:  return 'R';
+        case DockEdge::Top:    return 'T';
+        case DockEdge::Bottom: return 'B';
+        case DockEdge::None:   default: return 'N';
+    }
+}
+
+static DockEdge CharToDockEdge(char c)
+{
+    switch (c) {
+        case 'L': case 'l': return DockEdge::Left;
+        case 'R': case 'r': return DockEdge::Right;
+        case 'T': case 't': return DockEdge::Top;
+        case 'B': case 'b': return DockEdge::Bottom;
+        default:            return DockEdge::None;
+    }
+}
+
+static const char* DockVisibilityToStr(DockVisibility v)
+{
+    return (v == DockVisibility::AutoHideUntilHover) ? "hide" : "tab";
+}
+
+static DockVisibility StrToDockVisibility(const char* s, size_t len)
+{
+    if (len == 4 && std::strncmp(s, "hide", 4) == 0) return DockVisibility::AutoHideUntilHover;
+    return DockVisibility::AlwaysShowTab;
+}
+
+static const char* DockExpandModeToStr(DockExpandMode m)
+{
+    switch (m) {
+        case DockExpandMode::ClickToRestoreFloating: return "float";
+        case DockExpandMode::EdgeDrawerClickToggle:  return "click";
+        case DockExpandMode::EdgeDrawerHoverPeek:    default: return "peek";
+    }
+}
+
+static DockExpandMode StrToDockExpandMode(const char* s, size_t len)
+{
+    if (len == 5 && std::strncmp(s, "float", 5) == 0) return DockExpandMode::ClickToRestoreFloating;
+    if (len == 5 && std::strncmp(s, "click", 5) == 0) return DockExpandMode::EdgeDrawerClickToggle;
+    return DockExpandMode::EdgeDrawerHoverPeek;
+}
+} // namespace
+
+size_t
+ImgWindow::ExportWindowStateString(char* outBuf, size_t cap) const
+{
+    if (!outBuf || cap == 0) {
+        return 0;
+    }
+    const WindowPersistenceState st = ExportWindowState();
+    size_t pos = 0;
+
+    auto appendFmt = [&](const char* fmt, ...) {
+        if (pos >= cap - 1) return;
+        va_list ap;
+        va_start(ap, fmt);
+        int n = std::vsnprintf(outBuf + pos, cap - pos, fmt, ap);
+        va_end(ap);
+        if (n > 0) {
+            const size_t avail = (cap - 1) - pos;
+            pos += (static_cast<size_t>(n) < avail) ? static_cast<size_t>(n) : avail;
+        }
+    };
+
+    appendFmt("v=%d", st.version);
+    if (st.hasGeom) {
+        appendFmt(";geom=%d,%d,%d,%d", st.geom.left, st.geom.top, st.geom.right, st.geom.bottom);
+    }
+    if (st.vrWidth > 0 && st.vrHeight > 0) {
+        appendFmt(";vr=%d,%d", st.vrWidth, st.vrHeight);
+    }
+    if (st.logicalContentW > 0 && st.logicalContentH > 0) {
+        appendFmt(";base=%d,%d", st.logicalContentW, st.logicalContentH);
+    }
+    appendFmt(";anc=%.2f,%.2f;zoom=%.2f",
+              static_cast<double>(st.anchor.x),
+              static_cast<double>(st.anchor.y),
+              static_cast<double>(st.zoomScale));
+    if (st.dock.state == WindowDockState::Docked && st.dock.edge != DockEdge::None) {
+        appendFmt(";dock=%c,%d,%.3f,%s,%s",
+                  DockEdgeToChar(st.dock.edge),
+                  st.dock.monitorIndex,
+                  static_cast<double>(st.dock.edgeFraction),
+                  DockVisibilityToStr(st.dock.visibility),
+                  DockExpandModeToStr(st.dock.expandMode));
+    } else if (mDockConfig.dockable) {
+        appendFmt(";dockp=%s,%s",
+                  DockVisibilityToStr(st.dock.visibility),
+                  DockExpandModeToStr(st.dock.expandMode));
+    }
+
+    outBuf[pos] = '\0';
+    return pos;
+}
+
+std::string
+ImgWindow::ExportWindowStateString() const
+{
+    char buf[384];
+    const size_t n = ExportWindowStateString(buf, sizeof(buf));
+    return std::string(buf, n);
+}
+
+bool
+ImgWindow::ImportWindowStateString(const char* str, WindowSanitizeMode sanitizeMode)
+{
+    if (!str || !*str) {
+        return false;
+    }
+
+    WindowPersistenceState st = ExportWindowState();
+    st.dock.state = WindowDockState::Floating;
+    st.dock.edge  = DockEdge::None;
+    bool parsedAny = false;
+
+    const char* p = str;
+    while (*p) {
+        while (*p == ';' || *p == ' ' || *p == '\t') ++p;
+        if (!*p) break;
+        const char* tokStart = p;
+        while (*p && *p != ';' && *p != '\r' && *p != '\n') ++p;
+        const char* tokEnd = p;
+
+        const char* eq = tokStart;
+        while (eq < tokEnd && *eq != '=') ++eq;
+        if (eq == tokEnd || eq == tokStart) continue;
+
+        const size_t keyLen = static_cast<size_t>(eq - tokStart);
+        const char* val     = eq + 1;
+        const size_t valLen = static_cast<size_t>(tokEnd - val);
+        if (valLen == 0 || valLen >= 128) continue;
+
+        char vbuf[128];
+        std::memcpy(vbuf, val, valLen);
+        vbuf[valLen] = '\0';
+
+        if (keyLen == 1 && tokStart[0] == 'v') {
+            int ver = 1;
+            if (std::sscanf(vbuf, "%d", &ver) == 1 && ver >= 1) {
+                st.version = ver;
+                parsedAny = true;
+            }
+        } else if (keyLen == 4 && std::strncmp(tokStart, "geom", 4) == 0) {
+            int l = 0, t = 0, r = 0, b = 0;
+            if (std::sscanf(vbuf, "%d,%d,%d,%d", &l, &t, &r, &b) == 4 && r > l && t > b) {
+                st.geom    = WindowGeometry(l, t, r, b);
+                st.hasGeom = true;
+                parsedAny  = true;
+            }
+        } else if (keyLen == 2 && std::strncmp(tokStart, "vr", 2) == 0) {
+            int vw = 0, vh = 0;
+            if (std::sscanf(vbuf, "%d,%d", &vw, &vh) == 2 && vw > 0 && vh > 0) {
+                st.vrWidth  = vw;
+                st.vrHeight = vh;
+                parsedAny   = true;
+            }
+        } else if (keyLen == 4 && std::strncmp(tokStart, "base", 4) == 0) {
+            int bw = 0, bh = 0;
+            if (std::sscanf(vbuf, "%d,%d", &bw, &bh) == 2 && bw > 0 && bh > 0) {
+                st.logicalContentW = bw;
+                st.logicalContentH = bh;
+                parsedAny          = true;
+            }
+        } else if (keyLen == 3 && std::strncmp(tokStart, "anc", 3) == 0) {
+            float ax = 0.0f, ay = 0.0f;
+            if (std::sscanf(vbuf, "%f,%f", &ax, &ay) == 2) {
+                st.anchor = ClampAnchorNormalized(WindowAnchor{ ax, ay });
+                parsedAny = true;
+            }
+        } else if (keyLen == 4 && std::strncmp(tokStart, "zoom", 4) == 0) {
+            float z = 1.0f;
+            if (std::sscanf(vbuf, "%f", &z) == 1 && z > 0.05f && z <= 8.0f) {
+                st.zoomScale = z;
+                parsedAny    = true;
+            }
+        } else if (keyLen == 4 && std::strncmp(tokStart, "dock", 4) == 0) {
+            char edgeC = 'N';
+            int monIdx = -1;
+            float frac = 0.5f;
+            char visStr[16] = {0};
+            char expStr[16] = {0};
+            const int n = std::sscanf(vbuf, "%c,%d,%f,%15[^,],%15s", &edgeC, &monIdx, &frac, visStr, expStr);
+            if (n >= 3) {
+                const DockEdge edge = CharToDockEdge(edgeC);
+                if (edge != DockEdge::None) {
+                    st.dock.state        = WindowDockState::Docked;
+                    st.dock.edge         = edge;
+                    st.dock.monitorIndex = monIdx;
+                    st.dock.edgeFraction = ImClamp(frac, 0.0f, 1.0f);
+                    if (n >= 4) st.dock.visibility = StrToDockVisibility(visStr, std::strlen(visStr));
+                    if (n >= 5) st.dock.expandMode = StrToDockExpandMode(expStr, std::strlen(expStr));
+                    parsedAny = true;
+                }
+            }
+        } else if (keyLen == 5 && std::strncmp(tokStart, "dockp", 5) == 0) {
+            char visStr[16] = {0};
+            char expStr[16] = {0};
+            const int n = std::sscanf(vbuf, "%15[^,],%15s", visStr, expStr);
+            if (n >= 1) {
+                st.dock.visibility = StrToDockVisibility(visStr, std::strlen(visStr));
+                if (n >= 2) st.dock.expandMode = StrToDockExpandMode(expStr, std::strlen(expStr));
+                parsedAny = true;
+            }
+        }
+        // Unknown keys are silently ignored for forward compatibility & Layer-3 chrome keys.
+    }
+
+    if (!parsedAny) {
+        return false;
+    }
+    return ImportWindowState(st, sanitizeMode);
 }
 
 bool
