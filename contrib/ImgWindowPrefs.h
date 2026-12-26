@@ -14,9 +14,10 @@
 //   prefs.Bind("toasts",   *mToastWin);
 //   // Call prefs.SaveIfDirty() periodically or rely on ~ImgWindowPrefs() on stop.
 //
-// Works seamlessly with plain ImgWindow, ImgChromeWindow, and ImgToastWindow
-// (plus arbitrary raw key/value plugin strings via GetRaw() / SetRaw()).
-// Writes atomically via temp file + rename so crashes never truncate prefs.
+// Works seamlessly with plain ImgWindow, ImgChromeWindow, ImgToastWindow,
+// and ImgDocWindow (plus arbitrary raw key/value plugin strings via GetRaw() /
+// SetRaw()). Writes atomically via temp file + rename so crashes never truncate
+// prefs.
 // ============================================================================
 
 #pragma once
@@ -150,14 +151,15 @@ public:
         }
     }
 
-    /** Binds any ImgWindow subclass (ImgChromeWindow, ImgToastWindow, or plain
-     *  ImgWindow): immediately imports any saved entry for `key`, and wires
-     *  SetOnUserStateChangedCallback() so future edits automatically mark dirty.
+    /** Binds any ImgWindow subclass (ImgChromeWindow, ImgToastWindow, ImgDocWindow,
+     *  or plain ImgWindow): immediately imports any saved entry for `key`, and
+     *  wires SetOnUserStateChangedCallback() so future edits automatically mark
+     *  dirty.
      *
      *  For types exposing ExportStateString() / ImportStateString() (such as
-     *  ImgChromeWindow and ImgToastWindow), those rich Layer-3 codecs are used;
-     *  for plain ImgWindow subclasses, ExportWindowStateString() /
-     *  ImportWindowStateString() is used automatically. */
+     *  ImgChromeWindow, ImgToastWindow, and ImgDocWindow), those rich Layer-3
+     *  codecs are used; for plain ImgWindow subclasses, ExportWindowStateString()
+     *  / ImportWindowStateString() is used automatically. */
     template <typename WinT>
     bool Bind(const std::string& key, WinT& win) {
         Unbind(key);

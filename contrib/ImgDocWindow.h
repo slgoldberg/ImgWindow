@@ -212,8 +212,11 @@ public:
     void SetZoom(float zoom, bool resizeWindow = false)
     {
         const float oldZoom = mState.viewport.zoom;
-        if (mState.viewport.SetZoom(zoom) && resizeWindow && mScaleWindowOnZoom) {
-            ScaleWindowGeometry(oldZoom, mState.viewport.zoom);
+        if (mState.viewport.SetZoom(zoom)) {
+            SetCurrentZoomScale(mState.viewport.zoom);
+            if (resizeWindow && mScaleWindowOnZoom) {
+                ScaleWindowGeometry(oldZoom, mState.viewport.zoom);
+            }
         }
     }
     float GetZoom() const { return mState.viewport.zoom; }
@@ -221,6 +224,7 @@ public:
     void SetTheme(int themeIndex)
     {
         mState.theme_index = ImClamp(themeIndex, 0, ImGui::DocumentViewerTheme_COUNT - 1);
+        mDocThemeApplied = (mDocImGuiContext != nullptr);
         ImGuiContext* prevCtx = ImGui::GetCurrentContext();
         if (mDocImGuiContext) ImGui::SetCurrentContext(mDocImGuiContext);
         ImGui::ApplyDocumentViewerTheme(
@@ -244,6 +248,143 @@ public:
         SetTheme(mState.theme_index);
     }
     bool GetTransparentHud() const { return mState.transparent_hud; }
+
+    // ------------------------------------------------------------------------
+    // Single-Line Persistence Codec (Compatible with ImgWindowPrefs::Bind)
+    // ------------------------------------------------------------------------
+
+    static const char* CanonicalDocThemeName(int themeIndex)
+    {
+        switch (themeIndex) {
+            case ImGui::DocumentViewerTheme_Charcoal: return "Charcoal";
+            case ImGui::DocumentViewerTheme_Rusty:    return "Rusty";
+            case ImGui::DocumentViewerTheme_Dark:     return "Dark";
+            case ImGui::DocumentViewerTheme_Classic:  return "Classic";
+            case ImGui::DocumentViewerTheme_Light:    return "Light";
+            default:                                  return "Charcoal";
+        }
+    }
+
+    static int CanonicalDocThemeFromName(
+        const char* name,
+        int fallback = ImGui::DocumentViewerTheme_Charcoal)
+    {
+        if (!name || !*name) return fallback;
+        if (std::strcmp(name, "Charcoal") == 0) return ImGui::DocumentViewerTheme_Charcoal;
+        if (std::strcmp(name, "Rusty")    == 0) return ImGui::DocumentViewerTheme_Rusty;
+        if (std::strcmp(name, "Dark")     == 0) return ImGui::DocumentViewerTheme_Dark;
+        if (std::strcmp(name, "Classic")  == 0) return ImGui::DocumentViewerTheme_Classic;
+        if (std::strcmp(name, "Light")    == 0) return ImGui::DocumentViewerTheme_Light;
+        return fallback;
+    }
+
+    /** Exports combined Layer-1 (geometry + 1.0x baseline + anchor + zoom + dock)
+     *  and DocumentViewer (theme + glass + opacity + dynamic cursors) state into
+     *  a caller-supplied single-line ASCII buffer (zero heap allocation). */
+    size_t ExportStateString(char* outBuf, size_t cap) const
+    {
+        if (!outBuf || cap == 0) return 0;
+        size_t pos = ExportWindowStateString(outBuf, cap);
+        if (pos >= cap - 1) {
+            outBuf[cap - 1] = '\0';
+            return pos;
+        }
+        const int n = std::snprintf(
+            outBuf + pos, cap - pos,
+            ";theme=%s;glass=%d;alpha=%.2f;cur=%d",
+            CanonicalDocThemeName(mState.theme_index),
+            mState.transparent_hud ? 1 : 0,
+            static_cast<double>(mState.window_opacity),
+            mState.dynamic_cursors_enabled ? 1 : 0);
+        if (n > 0) {
+            const size_t avail = (cap - 1) - pos;
+            pos += (static_cast<size_t>(n) < avail) ? static_cast<size_t>(n) : avail;
+        }
+        outBuf[pos] = '\0';
+        return pos;
+    }
+
+    /** Exports combined Layer-1 + DocumentViewer state as a single newline-free
+     *  ASCII string (auto-discovered by ImgWindowPrefs::Bind()). */
+    std::string ExportStateString() const
+    {
+        char buf[512];
+        const size_t n = ExportStateString(buf, sizeof(buf));
+        return std::string(buf, n);
+    }
+
+    /** Restores combined Layer-1 + DocumentViewer state from a string produced by
+     *  ExportStateString(). Unknown keys are silently ignored for forward compatibility. */
+    bool ImportStateString(
+        const char* str,
+        WindowSanitizeMode sanitizeMode = WindowSanitizeMode::KeepVisibleMargin)
+    {
+        if (!str || !*str) return false;
+        bool ok = ImportWindowStateString(str, sanitizeMode);
+        bool docKeyFound = false;
+
+        const char* p = str;
+        while (*p) {
+            while (*p == ';' || *p == ' ' || *p == '\t') ++p;
+            if (!*p) break;
+            const char* tokStart = p;
+            while (*p && *p != ';' && *p != '\r' && *p != '\n') ++p;
+            const char* tokEnd = p;
+
+            const char* eq = tokStart;
+            while (eq < tokEnd && *eq != '=') ++eq;
+            if (eq == tokEnd || eq == tokStart) continue;
+
+            const size_t keyLen = static_cast<size_t>(eq - tokStart);
+            const char* val     = eq + 1;
+            const size_t valLen = static_cast<size_t>(tokEnd - val);
+            if (valLen == 0 || valLen >= 64) continue;
+
+            char vbuf[64];
+            std::memcpy(vbuf, val, valLen);
+            vbuf[valLen] = '\0';
+
+            if (keyLen == 5 && std::strncmp(tokStart, "theme", 5) == 0) {
+                const int parsed = CanonicalDocThemeFromName(vbuf, -1);
+                if (parsed >= 0) {
+                    mState.theme_index = parsed;
+                    docKeyFound = true;
+                }
+            } else if (keyLen == 5 && std::strncmp(tokStart, "glass", 5) == 0) {
+                int g = 1;
+                if (std::sscanf(vbuf, "%d", &g) == 1) {
+                    mState.transparent_hud = (g != 0);
+                    docKeyFound = true;
+                }
+            } else if (keyLen == 5 && std::strncmp(tokStart, "alpha", 5) == 0) {
+                float a = 0.80f;
+                if (std::sscanf(vbuf, "%f", &a) == 1 && a >= 0.10f && a <= 1.0f) {
+                    mState.window_opacity = a;
+                    docKeyFound = true;
+                }
+            } else if (keyLen == 3 && std::strncmp(tokStart, "cur", 3) == 0) {
+                int c = 1;
+                if (std::sscanf(vbuf, "%d", &c) == 1) {
+                    mState.dynamic_cursors_enabled = (c != 0);
+                    docKeyFound = true;
+                }
+            } else if (keyLen == 4 && std::strncmp(tokStart, "zoom", 4) == 0) {
+                float z = 1.0f;
+                if (std::sscanf(vbuf, "%f", &z) == 1 && z >= 0.25f && z <= 4.0f) {
+                    mState.viewport.SetZoom(z);
+                    docKeyFound = true;
+                }
+            }
+        }
+
+        if (ok || docKeyFound) {
+            SetCurrentZoomScale(mState.viewport.zoom);
+            SetImgCursorHandling(mState.dynamic_cursors_enabled);
+            mDocThemeApplied = false;
+            return true;
+        }
+        return false;
+    }
 
     bool JumpToAnchor(const char* anchorOrSlug)
     {
@@ -289,11 +430,12 @@ public:
 protected:
     ImGuiWindowFlags_ beforeBegin() override
     {
-        if (mFirstRender) {
+        if (mFirstRender || !mDocThemeApplied) {
             ImGui::ApplyDocumentViewerTheme(
                 mState.theme_index,
                 mState.transparent_hud && IsSelfDecorated(),
                 mState.window_opacity);
+            mDocThemeApplied = true;
         }
         return static_cast<ImGuiWindowFlags_>(
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -680,6 +822,7 @@ private:
         if (self->mScaleWindowOnZoom && std::fabs(newZoom - oldZoom) > 0.001f) {
             self->ScaleWindowGeometry(oldZoom, newZoom);
         }
+        self->MarkUserStateDirty();
         self->onDocumentZoomChanged(oldZoom, newZoom);
     }
 
@@ -689,6 +832,7 @@ private:
         if (!self) return;
         self->SetCurrentZoomScale(currentZoom);
         self->FitToBaselineOrUndo();
+        self->MarkUserStateDirty();
     }
 
     static void cbCursorToggled(bool cursorsEnabled, void* userData)
@@ -699,6 +843,7 @@ private:
         if (!cursorsEnabled) {
             ImGui::GetIO().MouseDrawCursor = false;
         }
+        self->MarkUserStateDirty();
     }
 
     static void cbPopOutToggled(bool wantPopOut, void* userData)
@@ -734,6 +879,7 @@ private:
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
+        self->MarkUserStateDirty();
         self->onDocumentThemeChanged(self->mState.theme_index, transparentHud, self->mState.window_opacity);
     }
 
@@ -741,6 +887,7 @@ private:
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
+        self->MarkUserStateDirty();
         self->onDocumentThemeChanged(self->mState.theme_index, self->mState.transparent_hud, opacity);
     }
 
@@ -748,6 +895,7 @@ private:
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
+        self->MarkUserStateDirty();
         self->onDocumentThemeChanged(themeIndex, self->mState.transparent_hud, self->mState.window_opacity);
     }
 
@@ -845,6 +993,7 @@ private:
     bool   mScaleWindowOnZoom      = true;
     bool   mEnableTopDragGrip      = true;
     bool   mAutoReloadOnDiskChange = true;
+    bool   mDocThemeApplied        = false;
     time_t mLastMtime              = 0;
     float  mAutoReloadAccum        = 0.0f;
 
