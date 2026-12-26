@@ -4234,9 +4234,10 @@ ImgWindow::DockToEdge(DockEdge edge, float edgeFraction, int monitorIndex)
     mDockedEdge         = edge;
     mDockedMonitorIndex = mon->index;
     mDockedEdgeFraction = ImClamp(edgeFraction, 0.0f, 1.0f);
-    mDockState          = WindowDockState::Docked;
-    mDockUnhoverTimer   = 0.0f;
-    mHasSavedDockIntent = false;
+    mDockState              = WindowDockState::Docked;
+    mDockUnhoverTimer       = 0.0f;
+    mDockWaitForHoverLeave  = true;
+    mHasSavedDockIntent     = false;
 
     // Enable occlusion-safe unfocused hover while docked so hover-to-peek wakes reliably
     bAllowUnfocusedHover = true;
@@ -4321,8 +4322,9 @@ ImgWindow::CollapseDockedPeek()
         return UndockToFloating();
     }
 
-    mDockState        = WindowDockState::Docked;
-    mDockUnhoverTimer = 0.0f;
+    mDockState             = WindowDockState::Docked;
+    mDockUnhoverTimer      = 0.0f;
+    mDockWaitForHoverLeave = false;
 
     bool useSensor = false;
     const WindowGeometry rect = ComputeDockedTabRect(*mon, mDockedEdge, mDockedEdgeFraction, useSensor);
@@ -4446,6 +4448,12 @@ ImgWindow::UpdateDockedHoverState(bool isMouseInside, float deltaTime)
     }
 
     if (mDockState == WindowDockState::Docked) {
+        if (mDockWaitForHoverLeave) {
+            if (!isMouseInside) {
+                mDockWaitForHoverLeave = false;
+            }
+            return;
+        }
         if (isMouseInside) {
             ExpandDockedPeek();
         }

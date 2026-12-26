@@ -1420,6 +1420,7 @@ private:
     WindowAnchor    mPreDockAnchor              = WindowAnchor::TopLeft();
     bool            mPreDockAllowUnfocusedHover = false;
     bool            mDockPeekCollapseLocked     = false;
+    bool            mDockWaitForHoverLeave      = false;
     float           mDockUnhoverTimer           = 0.0f;
     WindowGeometry  mDragStartGeom{};
     bool            mHasDragStartGeom           = false;
