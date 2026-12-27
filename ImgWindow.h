@@ -389,9 +389,11 @@ public:
     void GetWindowGeometryVR (int& width, int& height) const
     { XPLMGetWindowGeometryVR(mWindowID, &width, &height); }
     
-    /** Sets the current window size of window in VR */
-    void SetWindowGeometryVR (int width, int height)
-    { XPLMSetWindowGeometryVR(mWindowID, width, height); }
+    /** Sets the current window size of window in VR.
+     *  Safe to call during buildInterface()/DrawWindowCB: automatically coalesces
+     *  and defers XPLMSetWindowGeometryVR() onto the next flight loop tick so
+     *  X-Plane's VR / Panel Graphics backing texture is never resized mid-draw. */
+    void SetWindowGeometryVR (int width, int height);
     
     /** Gets the current valid geometry (free, OS, or VR
         If VR, then left=bottom=0 and right=width and top=height */
@@ -1471,6 +1473,12 @@ private:
 
     /** Re-entrancy guard distinguishing voluntary XPLMTakeKeyboardFocus(nullptr) from external focus loss */
     bool  mSelfReleasingKeyboardFocus = false;
+
+    /** Coalesced flight-loop deferral for VR visibility/geometry mutations requested inside DrawWindowCB */
+    int   mPendingVrVisible           = -1;    // -1 = none, 0 = hide, 1 = show
+    bool  mHasPendingVrGeom           = false;
+    int   mPendingVrGeomW             = 0;
+    int   mPendingVrGeomH             = 0;
 
 #ifdef IMGUI_V190_REFACTOR
 private:

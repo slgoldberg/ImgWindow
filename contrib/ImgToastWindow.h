@@ -767,14 +767,14 @@ private:
         ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "%s", mPreviewTitle.c_str());
         ImGui::TextWrapped("%s", mPreviewBody.c_str());
         ImGui::Spacing();
-        if (ImGui::Button("Done##img_toast_preview_done")) {
-            SetPlacementPreview(false);
-        }
+        const bool wantClosePreview = ImGui::Button("Done##img_toast_preview_done");
         const ImVec2 sz = ImGui::GetWindowSize();
         ImGui::EndChild();
         ImGui::PopStyleVar(3);
         ImGui::PopStyleColor(2);
-        if (sz.x > 1.0f && sz.y > 1.0f) {
+        if (wantClosePreview) {
+            DeferSafeAction([this]() { SetPlacementPreview(false); });
+        } else if (sz.x > 1.0f && sz.y > 1.0f) {
             ShrinkWrapToMeasured(sz);
         }
     }

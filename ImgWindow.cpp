@@ -3479,8 +3479,75 @@ ImgWindow::SetWindowTitle(const std::string &title)
 }
 
 void
+ImgWindow::SetWindowGeometryVR(int width, int height)
+{
+    if (!mWindowID) {
+        return;
+    }
+    if (s_CurrentBuildingWindow != nullptr) {
+        mPendingVrGeomW = width;
+        mPendingVrGeomH = height;
+        if (!mHasPendingVrGeom) {
+            mHasPendingVrGeom = true;
+            DeferSafeAction([this]() {
+                if (!mHasPendingVrGeom || !mWindowID) {
+                    return;
+                }
+                mHasPendingVrGeom = false;
+                XPLMSetWindowGeometryVR(mWindowID, mPendingVrGeomW, mPendingVrGeomH);
+            });
+        }
+        return;
+    }
+    mHasPendingVrGeom = false;
+    XPLMSetWindowGeometryVR(mWindowID, width, height);
+}
+
+void
 ImgWindow::SetVisible(bool inIsVisible)
 {
+    if (!mWindowID) {
+        return;
+    }
+
+    // Never mutate X-Plane VR window visibility or VR positioning mode
+    // synchronously inside DrawWindowCB (can crash X-Plane 12.4.x VR / Panel Graphics).
+    if (s_CurrentBuildingWindow != nullptr) {
+        const bool vrModeEnabled = (gVrEnabledRef != nullptr && XPLMGetDatai(gVrEnabledRef) != 0);
+        if (inIsVisible ? (vrModeEnabled || IsInVR()) : IsInVR()) {
+            if (!inIsVisible) {
+                if (mCanvasExpanded) {
+                    CollapseTransientCanvas();
+                }
+                mMouseBtnDown[0] = mMouseBtnDown[1] = false;
+                mOverlayPointerCaptured[0] = mOverlayPointerCaptured[1] = false;
+                mOverlayHoverWasInside     = false;
+                mOverlayCursorSeenFrame    = false;
+                mOverlayCursorMissFrames   = 0;
+                mUnfocusedHoverActive      = false;
+                mUnfocusedCursorSeenFrame  = false;
+                mUnfocusedCursorMissFrames = 0;
+                ResetVrCursorWatchdog(false);
+                ResetVrWheelGate();
+            }
+            const bool alreadyScheduled = (mPendingVrVisible >= 0);
+            mPendingVrVisible = inIsVisible ? 1 : 0;
+            if (!alreadyScheduled) {
+                DeferSafeAction([this]() {
+                    const int desired = mPendingVrVisible;
+                    mPendingVrVisible = -1;
+                    if (desired >= 0 && mWindowID) {
+                        SetVisible(desired != 0);
+                    }
+                });
+            }
+            return;
+        }
+    }
+
+    // Synchronous path (outside DrawWindowCB, or 2D): cancel any stale deferred VR visibility.
+    mPendingVrVisible = -1;
+
     if (inIsVisible)
         moveForVR();
     if (GetVisible() == inIsVisible) {
@@ -3528,6 +3595,14 @@ ImgWindow::SetVisible(bool inIsVisible)
 void
 ImgWindow::moveForVR()
 {
+    if (!mWindowID) {
+        return;
+    }
+    // Never invoke XPLMSetWindowPositioningMode() synchronously inside DrawWindowCB.
+    if (s_CurrentBuildingWindow != nullptr) {
+        DeferSafeAction([this]() { moveForVR(); });
+        return;
+    }
     // if we're trying to display the window, check the state of the VR flag
     // - if we're VR enabled, explicitly move the window to the VR world.
     if (gVrEnabledRef != nullptr && XPLMGetDatai(gVrEnabledRef)) {
