@@ -81,7 +81,8 @@ public:
         , mExternalManager(externalManager)
         , mScreenAnchor(anchor)
     {
-        mToastImGuiContext = ImGui::GetCurrentContext();
+        ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+        mToastImGuiContext = GetImGuiContext();
         SetWindowTitle(debugTitle);
         SetWindowAnchor(anchor);
         SetWindowResizingLimits(160, 36, 960, 720);
@@ -93,6 +94,7 @@ public:
         ClearWindowDragArea();
 
         if (mToastImGuiContext) {
+            ImGui::SetCurrentContext(mToastImGuiContext);
             ImGuiIO& io = ImGui::GetIO();
             io.IniFilename = nullptr;
             io.LogFilename = nullptr;
@@ -102,6 +104,9 @@ public:
             style.WindowBorderSize = 0.0f;
             style.WindowRounding   = 0.0f;
             style.Colors[ImGuiCol_WindowBg].w = 0.0f;
+        }
+        if (prevCtx) {
+            ImGui::SetCurrentContext(prevCtx);
         }
     }
 

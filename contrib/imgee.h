@@ -102,6 +102,27 @@ namespace ImgWindowImGeeBridge {
 } // namespace ImgWindowImGeeBridge
 #endif
 
+// Automatically synchronize ImGee's ToastManager hoverless-pointer query (true strictly
+// in VR laser-wand mode; false in 2D desktop and when VR 3D Mouse Cursor is active) with
+// ImgWindow whenever both headers are present in a translation unit (zero coupling in core ImgWindow).
+#if defined(IMGWINDOW_H) && defined(IMGEE_TOAST_HOVERLESS_CALLBACK_DEFINED) && !defined(IMGWINDOW_TOAST_HOVERLESS_AUTOWIRED)
+#define IMGWINDOW_TOAST_HOVERLESS_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    inline bool QueryCurrentImgWindowToastHoverlessPointer() {
+        ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
+        return (w != nullptr && w->IsUsingVrWand());
+    }
+    struct AutoWireToastHoverlessPointer {
+        AutoWireToastHoverlessPointer() {
+            if (ImGui::GetToastHostHoverlessPointerCallback() == nullptr) {
+                ImGui::SetToastHostHoverlessPointerCallback(&QueryCurrentImgWindowToastHoverlessPointer);
+            }
+        }
+    };
+    static AutoWireToastHoverlessPointer s_AutoWireToastHoverlessPointer;
+} // namespace ImgWindowImGeeBridge
+#endif
+
 // Automatically synchronize ImGee's semantic font roles (ImFontRole::Regular .. BoldItalic,
 // Headings, Tiny, and Medium for crisp dark-on-light surfaces) whenever ImgFontAtlas loads
 // its Standard Typography Pack via LoadStandardFonts*() (zero coupling in core ImgWindow).

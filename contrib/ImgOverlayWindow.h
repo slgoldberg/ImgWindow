@@ -73,13 +73,14 @@ public:
             false) // Never override mouse cursor on a passive overlay
         , mSpanAllMonitors(spanAllMonitors)
     {
-        // ImgWindow constructor leaves this window's ImGuiContext active.
-        mOverlayImGuiContext = ImGui::GetCurrentContext();
+        ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+        mOverlayImGuiContext = GetImGuiContext();
         SetWindowTitle(debugTitle);
 
         QueryOverlayBounds(mSpanAllMonitors, mLastL, mLastT, mLastR, mLastB);
 
         if (mOverlayImGuiContext) {
+            ImGui::SetCurrentContext(mOverlayImGuiContext);
             ImGuiIO& io = ImGui::GetIO();
             io.IniFilename = nullptr;
             io.LogFilename = nullptr;
@@ -91,6 +92,9 @@ public:
             // Preserve WindowBg RGB so OverlayCanvas theme luminance detection
             // (dark vs. Paper Light) stays accurate while the host stays transparent.
             style.Colors[ImGuiCol_WindowBg].w = 0.0f;
+        }
+        if (prevCtx) {
+            ImGui::SetCurrentContext(prevCtx);
         }
     }
 

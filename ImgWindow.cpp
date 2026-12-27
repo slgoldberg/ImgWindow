@@ -518,6 +518,7 @@ ImgWindow::ImgWindow(
     // Note: GPU font texture binding is intentionally deferred until updateImgui() on the first
     // draw callback so constructing an ImgWindow during XPluginStart / XPluginEnable never touches
     // OpenGL or Panel Graphics before X-Plane enters an active drawing phase.
+    ImGuiContext* prevCtx = ImGui::GetCurrentContext();
     ImFontAtlas *iFontAtlas = mFontAtlas ? mFontAtlas->getAtlas() : nullptr;
     mImGuiContext = ImGui::CreateContext(iFontAtlas);
     ImGui::SetCurrentContext(mImGuiContext);
@@ -675,6 +676,23 @@ ImgWindow::ImgWindow(
         XPLMSetWindowGeometryVR(mWindowID, winW, winH);
     }
 #endif
+
+    // Frame-aware context seatbelt:
+    // - Outside a draw callback (normal startup / flight-loop / DeferAction construction),
+    //   leave mImGuiContext active for 100% backward compatibility with legacy subclasses
+    //   that call ImGui::GetIO() / ImGui::GetStyle() inside their constructor bodies.
+    // - Inside an active draw callback (s_CurrentBuildingWindow != nullptr), warn once and
+    //   restore prevCtx so the parent window does not immediately CTD on its next ImGui call.
+    if (s_CurrentBuildingWindow != nullptr) {
+        static bool sWarnedMidFrameCtor = false;
+        if (!sWarnedMidFrameCtor) {
+            sWarnedMidFrameCtor = true;
+            XPLMDebugString(
+                "[ImgWindow] WARNING: Constructing an ImgWindow inside buildInterface()/DrawWindowCB "
+                "is unsafe; defer window creation via ImgWindow::DeferAction() or DeferSafeAction().\n");
+        }
+        ImGui::SetCurrentContext(prevCtx);
+    }
 }
 
 ImgWindow::~ImgWindow()
@@ -2646,7 +2664,12 @@ ImgWindow::updateImgui()
     s_CurrentBuildingWindow = this;
     buildInterface();
     s_CurrentBuildingWindow = nullptr;
-    
+
+    // Belt-and-suspenders guard: ensure this window's context is active before ImGui::End()
+    if (ImGui::GetCurrentContext() != mImGuiContext) {
+        ImGui::SetCurrentContext(mImGuiContext);
+    }
+
     ImGui::End();
 
     // finally, handle window focus.
@@ -4948,6 +4971,30 @@ ImgWindow::DeferCommand(XPLMCommandRef inCmd)
 }
 
 void
+ImgWindow::DeferAction(std::function<void()> inAction)
+{
+    if (!inAction) {
+        return;
+    }
+    sPendingActions.push(std::move(inAction));
+    ScheduleDeferredFlightLoop();
+}
+
+void
+ImgWindow::DeferSafeAction(std::function<void()> inAction)
+{
+    if (!inAction) {
+        return;
+    }
+    std::shared_ptr<bool> alive = GetAliveToken();
+    DeferAction([alive, fn = std::move(inAction)]() mutable {
+        if (alive && *alive) {
+            fn();
+        }
+    });
+}
+
+void
 ImgWindow::DeferPositioningMode(XPLMWindowPositioningMode inPosMode, int inMonitorIdx)
 {
     if (!mWindowID) {
@@ -5150,6 +5197,9 @@ void ImgWindow::Shutdown() {
     // 2. Drain/clear deferred flight loop and queued commands cleanly on plugin unload
     while (!sPendingCommands.empty()) {
         sPendingCommands.pop();
+    }
+    while (!sPendingActions.empty()) {
+        sPendingActions.pop();
     }
     if (sSelfDestructHandler != nullptr) {
         XPLMDestroyFlightLoop(sSelfDestructHandler);
@@ -5361,6 +5411,7 @@ ImgWindow::ClearActiveInputTextIfClickedOutside()
 
 std::queue<ImgWindow *>                         ImgWindow::sPendingDestruction;
 std::queue<XPLMCommandRef>                      ImgWindow::sPendingCommands;
+std::queue<std::function<void()>>               ImgWindow::sPendingActions;
 std::vector<ImgWindow::PendingPositioningMode>  ImgWindow::sPendingPositioningModes;
 XPLMFlightLoopID                                ImgWindow::sSelfDestructHandler = nullptr;
 ImgWindow::DynamicCursorQueryFn                 ImgWindow::sDynamicCursorQueryFn = nullptr;
@@ -5399,7 +5450,19 @@ ImgWindow::SelfDestructCallback(float /*inElapsedSinceLastCall*/,
         }
     }
 
-    if (!sPendingDestruction.empty() || !sPendingPositioningModes.empty() || !sPendingCommands.empty()) {
+    // Drain arbitrary deferred actions (e.g. creating/showing a window with parameters)
+    std::queue<std::function<void()>> actionsToRun;
+    actionsToRun.swap(sPendingActions);
+    while (!actionsToRun.empty()) {
+        std::function<void()> fn = std::move(actionsToRun.front());
+        actionsToRun.pop();
+        if (fn) {
+            fn();
+        }
+    }
+
+    if (!sPendingDestruction.empty() || !sPendingPositioningModes.empty() ||
+        !sPendingCommands.empty() || !sPendingActions.empty()) {
         return -1.0f;
     }
     return 0;

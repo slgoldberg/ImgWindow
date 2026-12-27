@@ -592,9 +592,7 @@ private:
 
     ImGuiContext* getOwnImGuiContext() const
     {
-        // ImgWindow activates its context during construction; grab if still current,
-        // otherwise mDocImGuiContext is latched on first buildInterface() frame.
-        return ImGui::GetCurrentContext();
+        return GetImGuiContext();
     }
 
     float renderCanonicalTitleDragBar(float padX, bool isSelfResizable2D, bool inVR)

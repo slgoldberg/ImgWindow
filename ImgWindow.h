@@ -965,6 +965,20 @@ public:
      */
     static void DeferCommand(XPLMCommandRef inCmd);
 
+    /** DeferAction() safely queues an arbitrary callable from inside buildInterface()
+     *  (or any ImGui draw callback) to run on the next BeforeFlightModel flight loop
+     *  tick -- completely outside ImGui and X-Plane's active drawing phase.
+     *
+     *  Use DeferAction() whenever a button or menu item needs to construct, show,
+     *  or destroy an ImgWindow (especially with parameters like jumping a manual to
+     *  a specific #anchor) without registering a dedicated XPLMCommandRef. */
+    static void DeferAction(std::function<void()> inAction);
+
+    /** Window-lifetime-safe convenience wrapper around DeferAction(): captures this
+     *  window's alive token and silently cancels the action if this ImgWindow is
+     *  destroyed before the next flight loop tick (safe when capturing `this`). */
+    void DeferSafeAction(std::function<void()> inAction);
+
     /** Optional global cursor-enable query callback (e.g. wired to ImGui::GetDynamicCursorsEnabled
      *  when using ImGee). When registered and returning false, ImgWindow suppresses ImGui's
      *  software cursor and yields to X-Plane's zero-latency hardware OS cursor. */
@@ -1137,6 +1151,10 @@ protected:
      * @note You must NOT delete the window object inside buildInterface() -
      *     use SafeDelete() for that.
      */
+    /** Returns this window's own ImGuiContext* without relying on ImGui::GetCurrentContext().
+     *  Preferred over ImGui::GetCurrentContext() in subclass constructors and helpers. */
+    ImGuiContext* GetImGuiContext() const { return mImGuiContext; }
+
     virtual void buildInterface() = 0;
 
     /** A hook called after all rendering is done, right before the
@@ -1213,6 +1231,7 @@ private:
     static void ScheduleDeferredFlightLoop();
     static std::queue<ImgWindow *>              sPendingDestruction;
     static std::queue<XPLMCommandRef>           sPendingCommands;
+    static std::queue<std::function<void()>>    sPendingActions;
     static std::vector<PendingPositioningMode>  sPendingPositioningModes;
     static XPLMFlightLoopID                     sSelfDestructHandler;
     static DynamicCursorQueryFn                 sDynamicCursorQueryFn;
