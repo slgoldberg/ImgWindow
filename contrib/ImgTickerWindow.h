@@ -21,8 +21,10 @@
 //   - Live right-drag & left-drag grip repositioning with automatic 2D position
 //     memory + single-line ExportStateString() / ImportStateString() compatible
 //     with ImgWindowPrefs::Bind()
-//   - Persistent VR anchor (RFC Section 7.1 Option A) + automatic 1.75x VR
-//     laser-wand TTL via contrib/imgee.h auto-wire bridge
+//   - Clean VR auto-hide when idle by default (mVrPersistentIdle = false,
+//     avoiding invisible X-Plane VR ghost quads over cockpit switches; opt-in
+//     SetVrPersistentIdle(true) available) + automatic 1.75x VR laser-wand TTL
+//     via contrib/imgee.h auto-wire bridge
 //   - Optional click-to-open History Log catch-up drawer (2D and VR)
 //
 // Core ImgWindow.h remains 100% decoupled from ImGee -- include this header
@@ -342,7 +344,7 @@ public:
                     parsedAny = true;
                 }
             } else if (keyLen == 3 && std::strncmp(tokStart, "vrp", 3) == 0) {
-                int v = 1;
+                int v = 0;
                 if (std::sscanf(vbuf, "%d", &v) == 1) { mVrPersistentIdle = (v != 0); parsedAny = true; }
             }
         }
@@ -366,7 +368,17 @@ public:
     }
 
     // --- VR Persistent-Idle & Placement Preview ---
-    void SetVrPersistentIdle(bool enable) { mVrPersistentIdle = enable; }
+    /** Controls VR persistent-idle behavior (default: false).
+     *  When false (recommended), idle VR tickers call SetVisible(false) so X-Plane's
+     *  VR compositor does not leave an invisible ghost quad / laser raycast box
+     *  blocking cockpit switches behind the expired strip. Set true only if a plugin
+     *  explicitly wants the VR window kept alive at 0 draw calls to retain 3D pose. */
+    void SetVrPersistentIdle(bool enable) {
+        mVrPersistentIdle = enable;
+        if (!mVrPersistentIdle) {
+            SyncVisibility();
+        }
+    }
     bool GetVrPersistentIdle() const      { return mVrPersistentIdle; }
 
     void SetPlacementPreview(bool enable,
@@ -786,7 +798,7 @@ private:
     bool                     mAvoidTopMenuBar         = true;
     bool                     mAllowRightDragMove      = true;
     bool                     mAllowLeftDragHandle     = true;
-    bool                     mVrPersistentIdle        = true;
+    bool                     mVrPersistentIdle        = false;
     bool                     mHasUserPlaced2D         = false;
     float                    mUserPlacedAnchorYFrac   = 1.0f;
     int                      mUserPlacedAnchorX       = 0;
