@@ -2672,6 +2672,12 @@ ImgWindow::updateImgui()
 
     ImGui::End();
 
+    // Show the 4-way crossing-arrows cursor dynamically whenever the user is actively
+    // dragging to reposition the window (left-drag or right-drag).
+    if (mMoveDragActive && IsEffectiveImgCursorEnabled()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+    }
+
     // finally, handle window focus.
     int hasKeyboardFocus = XPLMHasKeyboardFocus(mWindowID);
 
@@ -2831,6 +2837,14 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 if (dragWhat.wnd)
                 {
                     if (!mMoveDragActive) {
+                        if (mMoveDragThreshold > 0 &&
+                            std::abs(dx) <= mMoveDragThreshold &&
+                            std::abs(dy) <= mMoveDragThreshold)
+                        {
+                            // Below click-vs-drag threshold: keep lastMouseDragX/Y anchored
+                            // at the press origin and let crisp clicks reach ImGui normally.
+                            break;
+                        }
                         if (mDockState == WindowDockState::PeekExpanded) {
                             // Dragging a peeked drawer tears it smoothly back into Floating mode
                             const WindowDockState oldSt = mDockState;
@@ -2843,6 +2857,8 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                         mDragStartGeom = WindowGeometry(mLeft, mTop, mRight, mBottom);
                         mHasDragStartGeom = true;
                         mMoveDragActive = true;
+                        // Cancel any active ImGui widget press so releasing this drag never fires a click.
+                        ImGui::ClearActiveID();
                         onMoveStart();
                     }
                     mLeft   += dx;                      // move the window
@@ -3001,11 +3017,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
 
         case xplm_MouseUp:
         {
-            const bool wasResize = (button == 0 && dragWhat.isResize());
+            const bool wasResize  = (button == 0 && dragWhat.isResize());
+            const bool finishMove = dragWhat.wnd && mMoveDragActive;
             if (button >= 0 && button < 2) {
                 mMouseBtnDown[button] = false;
             }
-            if (!wasResize) {
+            if (!wasResize && !finishMove) {
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
@@ -3021,9 +3038,14 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 io.MouseDown[button] = false;
 #endif
             } else {
+                // Resize or committed window move-drag: release outside all rects so ImGui
+                // cancels any in-flight click (never firing Consume()/Dismiss()/buttons on drag-end).
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+                if (finishMove) {
+                    io.AddMouseButtonEvent(button, false);
+                }
 #else
                 io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
                 io.MouseDown[button] = false;
@@ -3031,7 +3053,6 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             }
             if (button == 0 || !dragWhat.isResize()) {
                 lastMouseDragX = lastMouseDragY = -1;
-                const bool finishMove = dragWhat.wnd && mMoveDragActive;
                 const bool resizedW   = dragWhat.left || dragWhat.right;
                 const bool resizedH   = dragWhat.top  || dragWhat.bottom;
                 dragWhat.clear();

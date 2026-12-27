@@ -91,6 +91,9 @@ public:
         SetWindowResizingLimits(160, 28, 1600, 900);
         // Allow occlusion-safe hover-to-pause even while another floating window has focus.
         SetAllowUnfocusedHover(true);
+        // Click-vs-drag discrimination (5px threshold): crisp clicks open the History Log
+        // on MouseUp, while drags (> 5px) anywhere on the strip reposition it cleanly.
+        SetMoveDragThreshold(5);
         ClearWindowDragArea();
 
         if (mTickerImGuiContext) {
@@ -503,28 +506,18 @@ protected:
         }
 
         ImGui::TickerConfig renderCfg = mConfig;
-#if defined(IMGEE_TICKER_DRAG_HANDLE_DEFINED)
-        const bool wantLeftGrip = mAllowLeftDragHandle && !IsInVR() && !IsPoppedOut();
-        renderCfg.show_drag_handle = wantLeftGrip;
-#endif
-
-        const ImVec2 measured = feed.RenderOverlay(renderCfg, now, nullptr);
-#if defined(IMGEE_TICKER_DRAG_HANDLE_DEFINED)
-        if (wantLeftGrip) {
-            const ImVec4 grip = feed.GetLastDragHandleRect();
-            if (grip.z > grip.x && grip.w > grip.y) {
-                SetWindowDragArea(
-                    static_cast<int>(std::floor(grip.x)),
-                    static_cast<int>(std::floor(grip.y)),
-                    static_cast<int>(std::ceil(grip.z)),
-                    static_cast<int>(std::ceil(grip.w)));
-            } else {
-                ClearWindowDragArea();
-            }
+        const bool wantWholeCardLeftDrag = mAllowLeftDragHandle && !IsInVR() && !IsPoppedOut();
+        if (wantWholeCardLeftDrag) {
+            SetWindowDragArea(0, 0, INT_MAX, INT_MAX);
         } else {
             ClearWindowDragArea();
         }
+#if defined(IMGEE_TICKER_DRAG_HANDLE_DEFINED)
+        // Whole-card click-vs-drag (5px threshold) eliminates the faux top drag pill bar.
+        renderCfg.show_drag_handle = false;
 #endif
+
+        const ImVec2 measured = feed.RenderOverlay(renderCfg, now, nullptr);
         if (measured.x > 1.0f && measured.y > 1.0f) {
             ShrinkWrapToMeasured(measured);
         }

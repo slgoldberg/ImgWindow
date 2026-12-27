@@ -93,8 +93,10 @@ public:
         // Allow occlusion-safe hover-to-pause even while another floating settings
         // window has focus (gated strictly by X-Plane's HandleCursorFuncCB).
         SetAllowUnfocusedHover(true);
-        // Toast windows are not user-draggable during normal alerts so clicking
-        // the toast body triggers Consume() cleanly without accidental drags.
+        // Click-vs-drag discrimination (5px threshold): crisp clicks (<= 5px) trigger
+        // [X] Dismiss or body Consume() on MouseUp, while drags (> 5px) anywhere on the
+        // card reposition the toast with ResizeAll cursor and cancel Consume() cleanly.
+        SetMoveDragThreshold(5);
         ClearWindowDragArea();
 
         if (mToastImGuiContext) {
@@ -177,8 +179,9 @@ public:
     void SetAllowRightDragMove(bool enable) { mAllowRightDragMove = enable; }
     bool GetAllowRightDragMove() const      { return mAllowRightDragMove; }
 
-    /** Controls whether live 2D toasts display a delineated top-center left-drag
-     *  grip handle (when supported by ImGee's ToastManager, default: true). */
+    /** Controls whether live 2D toasts allow whole-card left-drag repositioning
+     *  (with 5px click-vs-drag discrimination so crisp clicks still Consume/Dismiss
+     *  cleanly on MouseUp, default: true). */
     void SetAllowLeftDragHandle(bool enable) {
         mAllowLeftDragHandle = enable;
         if (!enable && !mPlacementPreview) {
@@ -548,28 +551,19 @@ protected:
         }
 
         ImGui::ToastConfig renderCfg = mConfig;
-#if defined(IMGEE_TOAST_DRAG_HANDLE_DEFINED)
-        const bool wantLeftGrip = mAllowLeftDragHandle && !IsInVR() && !IsPoppedOut();
-        renderCfg.show_drag_handle = wantLeftGrip;
-#endif
-
-        const ImVec2 measured = mgr.Render(renderCfg, now, nullptr);
-#if defined(IMGEE_TOAST_DRAG_HANDLE_DEFINED)
-        if (wantLeftGrip) {
-            const ImVec4 grip = mgr.GetLastDragHandleRect();
-            if (grip.z > grip.x && grip.w > grip.y) {
-                SetWindowDragArea(
-                    static_cast<int>(std::floor(grip.x)),
-                    static_cast<int>(std::floor(grip.y)),
-                    static_cast<int>(std::ceil(grip.z)),
-                    static_cast<int>(std::ceil(grip.w)));
-            } else {
-                ClearWindowDragArea();
-            }
+        const bool wantWholeCardLeftDrag = mAllowLeftDragHandle && !IsInVR() && !IsPoppedOut();
+        if (wantWholeCardLeftDrag) {
+            SetWindowDragArea(0, 0, INT_MAX, INT_MAX);
         } else {
             ClearWindowDragArea();
         }
+#if defined(IMGEE_TOAST_DRAG_HANDLE_DEFINED)
+        // Whole-card click-vs-drag (5px threshold) eliminates the faux top drag pill bar;
+        // dragging > 5px anywhere moves the toast with ResizeAll cursor and cancels Consume().
+        renderCfg.show_drag_handle = false;
 #endif
+
+        const ImVec2 measured = mgr.Render(renderCfg, now, nullptr);
         if (measured.x > 1.0f && measured.y > 1.0f) {
             ShrinkWrapToMeasured(measured);
         }

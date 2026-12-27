@@ -647,11 +647,20 @@ public:
     bool IsWindowInFront () const { return XPLMIsWindowInFront(mWindowID) != 0; }
     
     /** Is the window actively being moved or resized by the user? */
-    bool IsWindowMoving() const { return (bool)dragWhat; }
+    bool IsWindowMoving() const { return dragWhat.isResize() || (dragWhat.wnd && (mMoveDragThreshold == 0 || mMoveDragActive)); }
 
     /** Is the window currently being dragged (moved, not border-resized) via in-sim
-     *  self-decorated dragging (dragWhat.wnd)? */
-    bool IsBeingDragged() const { return dragWhat.wnd; }
+     *  self-decorated dragging? */
+    bool IsBeingDragged() const { return dragWhat.wnd && (mMoveDragThreshold == 0 || mMoveDragActive); }
+
+    /** Sets the minimum pointer travel (in XPLM boxels) before a press inside a
+     *  drag area (or right-drag) transitions into an active window move-drag.
+     *  Default is 0 (immediate drag). Set to e.g. 5 on click-or-drag surfaces like
+     *  ImgToastWindow / ImgTickerWindow so crisp clicks (<= 5px) reach ImGui widgets
+     *  normally while drags (> 5px) move the window with ResizeAll cursor and cancel
+     *  the pending click cleanly on release. */
+    void SetMoveDragThreshold(int px) { mMoveDragThreshold = (px >= 0) ? px : 0; }
+    int  GetMoveDragThreshold() const { return mMoveDragThreshold; }
     
     /** @brief Define Window drag area, ie. an area in which dragging with the mouse
      * moves the entire window.
@@ -1479,6 +1488,9 @@ private:
     bool  mHasPendingVrGeom           = false;
     int   mPendingVrGeomW             = 0;
     int   mPendingVrGeomH             = 0;
+
+    /** Minimum boxel travel before a drag-area press becomes an active window move-drag (0 = immediate). */
+    int   mMoveDragThreshold          = 0;
 
 #ifdef IMGUI_V190_REFACTOR
 private:
