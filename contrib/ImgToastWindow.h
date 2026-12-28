@@ -82,6 +82,7 @@ public:
             true)
         , mExternalManager(externalManager)
         , mScreenAnchor(anchor)
+        , mUserPlacedAnchorXFrac(anchor.x)
         , mUserPlacedAnchorYFrac(anchor.y)
     {
         mConfig.grow_upward = (anchor.y >= 0.9f);
@@ -153,6 +154,7 @@ public:
      *  sets ToastConfig::grow_upward = true when bottom-anchored (anchor.y >= 0.9f). */
     void SetScreenAnchor(WindowAnchor anchor, int marginX = 20, int marginY = 16) {
         mScreenAnchor          = anchor;
+        mUserPlacedAnchorXFrac = anchor.x;
         mUserPlacedAnchorYFrac = anchor.y;
         mMarginX               = (marginX >= 0) ? marginX : 0;
         mMarginY               = (marginY >= 0) ? marginY : 0;
@@ -211,7 +213,7 @@ public:
         mUserPlacedAnchorX = anchorX;
         mUserPlacedAnchorY = anchorY;
         mHasUserPlaced2D   = true;
-        UpdateUserAnchorVerticalPolicy(anchorX, anchorY);
+        UpdateUserAnchorPolicy(anchorX, anchorY);
         if (!IsInVR() && !IsPoppedOut()) {
             int curW = (mLastWrapW > 0) ? mLastWrapW : 320;
             int curH = (mLastWrapH > 0) ? mLastWrapH : 72;
@@ -222,7 +224,7 @@ public:
             if (r > l && t > b) {
                 const int w = r - l;
                 const int h = t - b;
-                mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+                mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mUserPlacedAnchorXFrac)));
                 mUserPlacedAnchorY = t - static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mUserPlacedAnchorYFrac)));
             }
         }
@@ -231,6 +233,7 @@ public:
     /** Clears any user-dragged 2D position and snaps back to the configured screen anchor. */
     void ResetToScreenAnchor() {
         mHasUserPlaced2D       = false;
+        mUserPlacedAnchorXFrac = mScreenAnchor.x;
         mUserPlacedAnchorYFrac = mScreenAnchor.y;
         mConfig.grow_upward    = (mScreenAnchor.y >= 0.9f);
         SetWindowAnchor(mScreenAnchor);
@@ -389,6 +392,7 @@ public:
             SetUserPlacedPosition(posX, posY);
         } else if (parsedAny) {
             mHasUserPlaced2D       = false;
+            mUserPlacedAnchorXFrac = mScreenAnchor.x;
             mUserPlacedAnchorYFrac = mScreenAnchor.y;
             if (!IsInVR() && !IsPoppedOut()) {
                 int curW = (mLastWrapW > 0) ? mLastWrapW : 320;
@@ -637,9 +641,23 @@ private:
         }
     }
 
-    void UpdateUserAnchorVerticalPolicy(int cx, int cy) {
+    void UpdateUserAnchorPolicy(int cx, int cy) {
         int monL = 0, monT = 1080, monR = 1920, monB = 0;
         QueryMonitorBoundsAtPoint(cx, cy, monL, monT, monR, monB);
+        const int monW   = (std::max)(1, monR - monL);
+        const int third1 = monL + monW / 3;
+        const int third2 = monL + (monW * 2) / 3;
+        if (cx < third1) {
+            // Left third of monitor: pin left edge so varying widths stay flush
+            mUserPlacedAnchorXFrac = 0.0f;
+        } else if (cx > third2) {
+            // Right third of monitor: pin right edge so varying widths stay flush
+            mUserPlacedAnchorXFrac = 1.0f;
+        } else {
+            // Center third of monitor: keep horizontally centered
+            mUserPlacedAnchorXFrac = 0.5f;
+        }
+
         const int monMidY = monB + (monT - monB) / 2;
         if (cy < monMidY) {
             // Lower half of monitor: anchor bottom edge & grow stack upward
@@ -650,7 +668,7 @@ private:
             mUserPlacedAnchorYFrac = 0.0f;
             mConfig.grow_upward    = false;
         }
-        SetWindowAnchor(WindowAnchor{mScreenAnchor.x, mUserPlacedAnchorYFrac});
+        SetWindowAnchor(WindowAnchor{mUserPlacedAnchorXFrac, mUserPlacedAnchorYFrac});
     }
 
     void ClampTopAgainstMainMenuBar(int left, int w, int& top) const {
@@ -671,7 +689,7 @@ private:
         const int w = (r > l) ? (r - l) : 320;
         const int h = (t > b) ? (t - b) : 72;
 
-        // Prevent top-center left-drag grip from hiding behind X-Plane's top menu bar.
+        // Prevent top edge from hiding behind X-Plane's top menu bar.
         int clampedTop = t;
         ClampTopAgainstMainMenuBar(l, w, clampedTop);
         if (clampedTop != t) {
@@ -682,24 +700,24 @@ private:
 
         const int cx = l + w / 2;
         const int cy = b + h / 2;
-        UpdateUserAnchorVerticalPolicy(cx, cy);
+        UpdateUserAnchorPolicy(cx, cy);
 
-        mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+        mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mUserPlacedAnchorXFrac)));
         mUserPlacedAnchorY = t - static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mUserPlacedAnchorYFrac)));
     }
 
     void PositionAtUserAnchor(int w, int h) {
-        int left = mUserPlacedAnchorX - static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+        int left = mUserPlacedAnchorX - static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mUserPlacedAnchorXFrac)));
         int top  = mUserPlacedAnchorY + static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mUserPlacedAnchorYFrac)));
 
-        // Keep user-placed toast safely visible inside screen bounds (multi-monitor aware).
-        int scrL = 0, scrT = 1080, scrR = 1920, scrB = 0;
-        XPLMGetScreenBoundsGlobal(&scrL, &scrT, &scrR, &scrB);
-        if (scrR > scrL && scrT > scrB) {
-            if (left < scrL) left = scrL;
-            if (left + w > scrR) left = (std::max)(scrL, scrR - w);
-            if (top > scrT) top = scrT;
-            if (top - h < scrB) top = (std::min)(scrT, scrB + h);
+        // Keep user-placed toast safely visible inside its containing monitor (multi-monitor aware).
+        int monL = 0, monT = 1080, monR = 1920, monB = 0;
+        QueryMonitorBoundsAtPoint(mUserPlacedAnchorX, mUserPlacedAnchorY, monL, monT, monR, monB);
+        if (monR > monL && monT > monB) {
+            if (left < monL) left = monL;
+            if (left + w > monR) left = (std::max)(monL, monR - w);
+            if (top > monT) top = monT;
+            if (top - h < monB) top = (std::min)(monT, monB + h);
         }
         ClampTopAgainstMainMenuBar(left, w, top);
         SetWindowGeometry(left, top, left + w, top - h);
@@ -721,6 +739,9 @@ private:
     }
 
     void ShrinkWrapToMeasured(const ImVec2& measured) {
+        if (IsWindowMoving()) {
+            return; // Never snap back to the pre-drag anchor while user is actively dragging
+        }
         const int targetW = (std::max)(160, static_cast<int>(std::ceil(measured.x)) + 2);
         const int targetH = (std::max)(36,  static_cast<int>(std::ceil(measured.y)) + 2);
         if (std::abs(targetW - mLastWrapW) <= 1 && std::abs(targetH - mLastWrapH) <= 1) {
@@ -785,6 +806,7 @@ private:
     bool                 mAllowLeftDragHandle = true;
     bool                 mVrPersistentIdle   = false;
     bool                 mHasUserPlaced2D       = false;
+    float                mUserPlacedAnchorXFrac = 0.5f;
     float                mUserPlacedAnchorYFrac = 0.0f;
     int                  mUserPlacedAnchorX     = 0;
     int                  mUserPlacedAnchorY     = 0;

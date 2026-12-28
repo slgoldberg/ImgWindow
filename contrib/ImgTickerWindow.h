@@ -81,6 +81,7 @@ public:
             true)
         , mExternalFeed(externalFeed)
         , mScreenAnchor(anchor)
+        , mUserPlacedAnchorXFrac(anchor.x)
         , mUserPlacedAnchorYFrac(anchor.y)
     {
         mConfig.newest_at_bottom = (anchor.y >= 0.5f);
@@ -147,6 +148,7 @@ public:
     // --- Anchor & Positioning Policy ---
     void SetScreenAnchor(WindowAnchor anchor, int marginX = 24, int marginY = 24) {
         mScreenAnchor          = anchor;
+        mUserPlacedAnchorXFrac = anchor.x;
         mUserPlacedAnchorYFrac = anchor.y;
         mMarginX               = (marginX >= 0) ? marginX : 0;
         mMarginY               = (marginY >= 0) ? marginY : 0;
@@ -189,7 +191,7 @@ public:
         mUserPlacedAnchorX = anchorX;
         mUserPlacedAnchorY = anchorY;
         mHasUserPlaced2D   = true;
-        UpdateUserAnchorVerticalPolicy(anchorX, anchorY);
+        UpdateUserAnchorPolicy(anchorX, anchorY);
         if (!IsInVR() && !IsPoppedOut()) {
             int curW = (mLastWrapW > 0) ? mLastWrapW : 420;
             int curH = (mLastWrapH > 0) ? mLastWrapH : 44;
@@ -199,7 +201,7 @@ public:
             if (r > l && t > b) {
                 const int w = r - l;
                 const int h = t - b;
-                mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+                mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mUserPlacedAnchorXFrac)));
                 mUserPlacedAnchorY = t - static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mUserPlacedAnchorYFrac)));
             }
         }
@@ -207,6 +209,7 @@ public:
 
     void ResetToScreenAnchor() {
         mHasUserPlaced2D         = false;
+        mUserPlacedAnchorXFrac   = mScreenAnchor.x;
         mUserPlacedAnchorYFrac   = mScreenAnchor.y;
         mConfig.newest_at_bottom = (mScreenAnchor.y >= 0.5f);
         SetWindowAnchor(mScreenAnchor);
@@ -360,6 +363,7 @@ public:
             SetUserPlacedPosition(posX, posY);
         } else if (parsedAny) {
             mHasUserPlaced2D       = false;
+            mUserPlacedAnchorXFrac = mScreenAnchor.x;
             mUserPlacedAnchorYFrac = mScreenAnchor.y;
             if (!IsInVR() && !IsPoppedOut()) {
                 int curW = (mLastWrapW > 0) ? mLastWrapW : 420;
@@ -594,9 +598,20 @@ private:
         }
     }
 
-    void UpdateUserAnchorVerticalPolicy(int cx, int cy) {
+    void UpdateUserAnchorPolicy(int cx, int cy) {
         int monL = 0, monT = 1080, monR = 1920, monB = 0;
         QueryMonitorBoundsAtPoint(cx, cy, monL, monT, monR, monB);
+        const int monW   = (std::max)(1, monR - monL);
+        const int third1 = monL + monW / 3;
+        const int third2 = monL + (monW * 2) / 3;
+        if (cx < third1) {
+            mUserPlacedAnchorXFrac = 0.0f;
+        } else if (cx > third2) {
+            mUserPlacedAnchorXFrac = 1.0f;
+        } else {
+            mUserPlacedAnchorXFrac = 0.5f;
+        }
+
         const int monMidY = monB + (monT - monB) / 2;
         if (cy < monMidY) {
             mUserPlacedAnchorYFrac   = 1.0f;
@@ -605,7 +620,7 @@ private:
             mUserPlacedAnchorYFrac   = 0.0f;
             mConfig.newest_at_bottom = false;
         }
-        SetWindowAnchor(WindowAnchor{mScreenAnchor.x, mUserPlacedAnchorYFrac});
+        SetWindowAnchor(WindowAnchor{mUserPlacedAnchorXFrac, mUserPlacedAnchorYFrac});
     }
 
     void ClampTopAgainstMainMenuBar(int left, int w, int& top) const {
@@ -636,23 +651,23 @@ private:
 
         const int cx = l + w / 2;
         const int cy = b + h / 2;
-        UpdateUserAnchorVerticalPolicy(cx, cy);
+        UpdateUserAnchorPolicy(cx, cy);
 
-        mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+        mUserPlacedAnchorX = l + static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mUserPlacedAnchorXFrac)));
         mUserPlacedAnchorY = t - static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mUserPlacedAnchorYFrac)));
     }
 
     void PositionAtUserAnchor(int w, int h) {
-        int left = mUserPlacedAnchorX - static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mScreenAnchor.x)));
+        int left = mUserPlacedAnchorX - static_cast<int>(std::lround(static_cast<double>(w) * static_cast<double>(mUserPlacedAnchorXFrac)));
         int top  = mUserPlacedAnchorY + static_cast<int>(std::lround(static_cast<double>(h) * static_cast<double>(mUserPlacedAnchorYFrac)));
 
-        int scrL = 0, scrT = 1080, scrR = 1920, scrB = 0;
-        XPLMGetScreenBoundsGlobal(&scrL, &scrT, &scrR, &scrB);
-        if (scrR > scrL && scrT > scrB) {
-            if (left < scrL) left = scrL;
-            if (left + w > scrR) left = (std::max)(scrL, scrR - w);
-            if (top > scrT) top = scrT;
-            if (top - h < scrB) top = (std::min)(scrT, scrB + h);
+        int monL = 0, monT = 1080, monR = 1920, monB = 0;
+        QueryMonitorBoundsAtPoint(mUserPlacedAnchorX, mUserPlacedAnchorY, monL, monT, monR, monB);
+        if (monR > monL && monT > monB) {
+            if (left < monL) left = monL;
+            if (left + w > monR) left = (std::max)(monL, monR - w);
+            if (top > monT) top = monT;
+            if (top - h < monB) top = (std::min)(monT, monB + h);
         }
         ClampTopAgainstMainMenuBar(left, w, top);
         SetWindowGeometry(left, top, left + w, top - h);
@@ -674,6 +689,9 @@ private:
     }
 
     void ShrinkWrapToMeasured(const ImVec2& measured) {
+        if (IsWindowMoving()) {
+            return; // Never snap back to the pre-drag anchor while user is actively dragging
+        }
         const int targetW = (std::max)(160, static_cast<int>(std::ceil(measured.x)) + 2);
         const int targetH = (std::max)(28,  static_cast<int>(std::ceil(measured.y)) + 2);
         if (std::abs(targetW - mLastWrapW) <= 1 && std::abs(targetH - mLastWrapH) <= 1) {
@@ -793,6 +811,7 @@ private:
     bool                     mAllowLeftDragHandle     = true;
     bool                     mVrPersistentIdle        = false;
     bool                     mHasUserPlaced2D         = false;
+    float                    mUserPlacedAnchorXFrac   = 0.5f;
     float                    mUserPlacedAnchorYFrac   = 1.0f;
     int                      mUserPlacedAnchorX       = 0;
     int                      mUserPlacedAnchorY       = 0;
