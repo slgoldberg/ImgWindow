@@ -182,4 +182,23 @@ namespace ImgWindowImGeeBridge {
     static AutoWireStandardFonts s_AutoWireStandardFonts;
 } // namespace ImgWindowImGeeBridge
 #endif
+
+// Automatically register ImgWindow's name and version with ImGee's attribution
+// widgets (ImGeeStamp / ImGeeBadge) whenever both headers are present in a TU
+// (zero mandatory coupling in core ImgWindow).
+#if defined(IMGWINDOW_H) && defined(IMGEE_ATTRIBUTION_BADGE_DEFINED) && !defined(IMGWINDOW_HOST_ATTRIBUTION_AUTOWIRED)
+#define IMGWINDOW_HOST_ATTRIBUTION_AUTOWIRED
+namespace ImgWindowImGeeBridge {
+    struct AutoWireHostAttribution {
+        AutoWireHostAttribution() {
+            const char* existingName = nullptr;
+            const char* existingVer  = nullptr;
+            if (!ImGui::GetImGeeHostAttribution(&existingName, &existingVer) || !existingName || !existingName[0]) {
+                ImGui::SetImGeeHostAttribution("ImgWindow", IMGWINDOW_VERSION);
+            }
+        }
+    };
+    static AutoWireHostAttribution s_AutoWireHostAttribution;
+} // namespace ImgWindowImGeeBridge
+#endif
 #endif // IMGUI_CONTRIB_IMGEE_H

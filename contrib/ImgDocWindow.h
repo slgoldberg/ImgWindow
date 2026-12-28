@@ -190,6 +190,44 @@ public:
     const std::string& GetBaseDir() const { return mBaseDir; }
     const std::string& GetCompanionPdfPath() const { return mPdfPath; }
 
+#if defined(IMGEE_ATTRIBUTION_BADGE_DEFINED)
+    /** Opt-in turnkey helper: defers opening (or focusing) a shared "About ImGee"
+     *  ImgDocWindow populated with ImGui::GetAboutImGeeMarkdown() (zero external
+     *  .md files required; destroyed automatically inside ImgWindow::Shutdown()).
+     *  Safe to call from inside buildInterface() or ImGeeBadge's on_click callback. */
+    static void OpenAboutImGee(const char* customMarkdownPath = nullptr)
+    {
+        const std::string customPath = (customMarkdownPath && customMarkdownPath[0])
+            ? std::string(customMarkdownPath)
+            : std::string();
+        ImgWindow::DeferAction([customPath]() {
+            ImgDocWindow*& win = aboutImGeeWindowSlot();
+            if (!win) {
+                win = new ImgDocWindow("About ImGee", 620, 520);
+                win->SetFallbackMarkdown(ImGui::GetAboutImGeeMarkdown());
+                if (!customPath.empty()) {
+                    win->LoadMarkdownFile(customPath);
+                } else {
+                    win->SetMarkdownText(ImGui::GetAboutImGeeMarkdown());
+                }
+                ImgWindow::AddShutdownHandler(&ImgDocWindow::shutdownAboutImGeeWindow);
+            } else if (!customPath.empty() && win->GetDocumentPath().empty()) {
+                win->LoadMarkdownFile(customPath);
+            }
+            win->SetVisible(true);
+            win->BringWindowToFront();
+        });
+    }
+
+    /** Direct ImGeeAttributionConfig::on_click callback adapter that launches the
+     *  searchable "About ImGee" ImgDocWindow (optional userData: const char* path
+     *  override, or nullptr for embedded ImGui::GetAboutImGeeMarkdown()). */
+    static void OnClickOpenAboutImGee(void* userData)
+    {
+        OpenAboutImGee(static_cast<const char*>(userData));
+    }
+#endif
+
     // ------------------------------------------------------------------------
     // Viewer State, Theme, Zoom & Navigation Accessors
     // ------------------------------------------------------------------------
@@ -976,6 +1014,23 @@ private:
 #endif
         return s;
     }
+
+#if defined(IMGEE_ATTRIBUTION_BADGE_DEFINED)
+    static ImgDocWindow*& aboutImGeeWindowSlot()
+    {
+        static ImgDocWindow* s_AboutWin = nullptr;
+        return s_AboutWin;
+    }
+
+    static void shutdownAboutImGeeWindow()
+    {
+        ImgDocWindow*& win = aboutImGeeWindowSlot();
+        if (win) {
+            delete win;
+            win = nullptr;
+        }
+    }
+#endif
 
     std::string                 mDocTitle;
     std::string                 mMarkdownText;
