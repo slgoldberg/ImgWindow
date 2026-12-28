@@ -99,6 +99,8 @@ public:
         // card reposition the toast with ResizeAll cursor and cancel Consume() cleanly.
         SetMoveDragThreshold(5);
         ClearWindowDragArea();
+        // Ephemeral alerts (and VR-Hold pinned toasts) follow VR teleports by default.
+        SetVrFollowOnTeleport(true);
 
         if (mToastImGuiContext) {
             ImGui::SetCurrentContext(mToastImGuiContext);

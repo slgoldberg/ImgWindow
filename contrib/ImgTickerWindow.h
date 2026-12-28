@@ -96,6 +96,8 @@ public:
         // on MouseUp, while drags (> 5px) anywhere on the strip reposition it cleanly.
         SetMoveDragThreshold(5);
         ClearWindowDragArea();
+        // Ephemeral live tickers follow VR teleports by default.
+        SetVrFollowOnTeleport(true);
 
         if (mTickerImGuiContext) {
             ImGui::SetCurrentContext(mTickerImGuiContext);

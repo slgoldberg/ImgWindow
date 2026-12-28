@@ -291,9 +291,20 @@ constexpr int WND_RESIZE_TOP_WIDTH      =  5;
 constexpr int WND_RESIZE_RIGHT_WIDTH    = 15;
 constexpr int WND_RESIZE_BOTTOM_WIDTH   = 15;
 
-static XPLMDataRef gVrEnabledRef        = nullptr;
-static XPLMDataRef gVrUsing3dMouseRef   = nullptr;
-static XPLMDataRef gModelviewMatrixRef  = nullptr;
+static XPLMDataRef gVrEnabledRef          = nullptr;
+static XPLMDataRef gVrUsing3dMouseRef     = nullptr;
+static XPLMDataRef gVrTeleportOnGroundRef = nullptr;
+static XPLMDataRef gViewIsExternalRef     = nullptr;
+static XPLMDataRef gPilotsHeadXRef        = nullptr;
+static XPLMDataRef gPilotsHeadYRef        = nullptr;
+static XPLMDataRef gPilotsHeadZRef        = nullptr;
+static XPLMDataRef gViewXRef              = nullptr;
+static XPLMDataRef gViewYRef              = nullptr;
+static XPLMDataRef gViewZRef              = nullptr;
+static XPLMDataRef gLocalXRef             = nullptr;
+static XPLMDataRef gLocalYRef             = nullptr;
+static XPLMDataRef gLocalZRef             = nullptr;
+static XPLMDataRef gModelviewMatrixRef    = nullptr;
 static XPLMDataRef gViewportRef         = nullptr;
 static XPLMDataRef gProjectionMatrixRef = nullptr;
 static XPLMDataRef gFrameRatePeriodRef  = nullptr;
@@ -698,6 +709,7 @@ ImgWindow::ImgWindow(
 ImgWindow::~ImgWindow()
 {
     mMoveDragActive = false;
+    SetVrFollowOnTeleport(false);
     // Unregister any pending deferred positioning-mode change so SelfDestructCallback
     // can never dereference a destroyed ImgWindow.
     for (auto it = sPendingPositioningModes.begin(); it != sPendingPositioningModes.end(); ) {
@@ -5128,6 +5140,284 @@ ImgWindow::DeferPositioningMode(XPLMWindowPositioningMode inPosMode, int inMonit
     ScheduleDeferredFlightLoop();
 }
 
+namespace {
+struct VrTeleportMonitorState {
+    bool   dataRefsResolved = false;
+    bool   hasSample        = false;
+    double lastX            = 0.0;
+    double lastY            = 0.0;
+    double lastZ            = 0.0;
+    bool   lastOnGround     = false;
+    bool   lastIsExternal   = false;
+    bool   recenterPending  = false;
+    float  settleElapsed    = 0.0f;
+};
+
+std::vector<ImgWindow*>& GetVrFollowWindows() {
+    static std::vector<ImgWindow*> s_Windows;
+    return s_Windows;
+}
+
+VrTeleportMonitorState& GetVrTeleportMonitorState() {
+    static VrTeleportMonitorState s_State;
+    return s_State;
+}
+
+float s_VrTeleportDistanceThreshold = 0.75f;
+float s_VrTeleportSettleDelay       = 0.20f;
+
+void EnsureVrTeleportDataRefs() {
+    VrTeleportMonitorState& st = GetVrTeleportMonitorState();
+    if (st.dataRefsResolved) {
+        return;
+    }
+    if (!gVrEnabledRef) {
+        gVrEnabledRef = XPLMFindDataRef("sim/graphics/VR/enabled");
+    }
+    gVrTeleportOnGroundRef = XPLMFindDataRef("sim/graphics/VR/teleport_on_ground");
+    gViewIsExternalRef     = XPLMFindDataRef("sim/graphics/view/view_is_external");
+    gPilotsHeadXRef        = XPLMFindDataRef("sim/graphics/view/pilots_head_x");
+    gPilotsHeadYRef        = XPLMFindDataRef("sim/graphics/view/pilots_head_y");
+    gPilotsHeadZRef        = XPLMFindDataRef("sim/graphics/view/pilots_head_z");
+    gViewXRef              = XPLMFindDataRef("sim/graphics/view/view_x");
+    gViewYRef              = XPLMFindDataRef("sim/graphics/view/view_y");
+    gViewZRef              = XPLMFindDataRef("sim/graphics/view/view_z");
+    gLocalXRef             = XPLMFindDataRef("sim/flightmodel/position/local_x");
+    gLocalYRef             = XPLMFindDataRef("sim/flightmodel/position/local_y");
+    gLocalZRef             = XPLMFindDataRef("sim/flightmodel/position/local_z");
+    st.dataRefsResolved    = true;
+}
+
+void ResetVrTeleportMonitorTracking() {
+    VrTeleportMonitorState& st = GetVrTeleportMonitorState();
+    st.hasSample       = false;
+    st.recenterPending = false;
+    st.settleElapsed   = 0.0f;
+}
+
+void ResetVrTeleportMonitorOnShutdown() {
+    GetVrFollowWindows().clear();
+    GetVrTeleportMonitorState() = VrTeleportMonitorState{};
+}
+} // anonymous namespace
+
+void
+ImgWindow::RecenterInVR()
+{
+    if (!mWindowID || !IsInVR() || !GetVisible()) {
+        mPendingVrRecenter = false;
+        return;
+    }
+
+    // Never invoke XPLMSetWindowPositioningMode() synchronously inside DrawWindowCB.
+    if (s_CurrentBuildingWindow != nullptr) {
+        if (!mPendingVrRecenter) {
+            mPendingVrRecenter = true;
+            DeferSafeAction([this]() {
+                if (!mPendingVrRecenter) {
+                    return;
+                }
+                mPendingVrRecenter = false;
+                RecenterInVR();
+            });
+        }
+        return;
+    }
+
+    mPendingVrRecenter = false;
+
+    int vrW = 0, vrH = 0;
+    if (mHasPendingVrGeom && mPendingVrGeomW > 0 && mPendingVrGeomH > 0) {
+        vrW = mPendingVrGeomW;
+        vrH = mPendingVrGeomH;
+        mHasPendingVrGeom = false;
+    } else {
+        GetWindowGeometryVR(vrW, vrH);
+    }
+
+    // Bounce xplm_WindowPositionFree -> xplm_WindowVR so X-Plane's VR compositor
+    // respawns the window directly in front of the pilot's current headset pose,
+    // without touching mSavedPreVr* 2D geometry.
+    XPLMSetWindowPositioningMode(mWindowID, xplm_WindowPositionFree, -1);
+    XPLMSetWindowPositioningMode(mWindowID, xplm_WindowVR, 0);
+
+    if (vrW > 0 && vrH > 0) {
+        XPLMSetWindowGeometryVR(mWindowID, vrW, vrH);
+    }
+}
+
+void
+ImgWindow::SetVrFollowOnTeleport(bool enable)
+{
+    mVrFollowOnTeleport = enable;
+    auto& list = GetVrFollowWindows();
+    auto it = std::find(list.begin(), list.end(), this);
+    if (enable) {
+        if (it == list.end()) {
+            list.push_back(this);
+        }
+        if (sVrTeleportHandler == nullptr) {
+            XPLMCreateFlightLoop_t flParams{
+                sizeof(flParams),
+                xplm_FlightLoop_Phase_BeforeFlightModel,
+                &ImgWindow::VrTeleportMonitorCallback,
+                nullptr,
+            };
+            sVrTeleportHandler = XPLMCreateFlightLoop(&flParams);
+        }
+        if (sVrTeleportHandler != nullptr) {
+            XPLMScheduleFlightLoop(sVrTeleportHandler, 0.10f, 1);
+        }
+    } else {
+        if (it != list.end()) {
+            list.erase(it);
+        }
+        if (list.empty()) {
+            ResetVrTeleportMonitorTracking();
+            if (sVrTeleportHandler != nullptr) {
+                XPLMScheduleFlightLoop(sVrTeleportHandler, 0.0f, 1);
+            }
+        }
+    }
+}
+
+void
+ImgWindow::SetVrTeleportDistanceThreshold(float meters)
+{
+    s_VrTeleportDistanceThreshold = (std::max)(0.25f, (std::min)(10.0f, meters));
+}
+
+float
+ImgWindow::GetVrTeleportDistanceThreshold()
+{
+    return s_VrTeleportDistanceThreshold;
+}
+
+void
+ImgWindow::SetVrTeleportSettleDelay(float seconds)
+{
+    s_VrTeleportSettleDelay = (std::max)(0.0f, (std::min)(2.0f, seconds));
+}
+
+float
+ImgWindow::GetVrTeleportSettleDelay()
+{
+    return s_VrTeleportSettleDelay;
+}
+
+float
+ImgWindow::VrTeleportMonitorCallback(float inElapsedSinceLastCall,
+                                     float /*inElapsedTimeSinceLastFlightLoop*/,
+                                     int   /*inCounter*/,
+                                     void * /*inRefcon*/)
+{
+    auto& list = GetVrFollowWindows();
+    if (list.empty()) {
+        ResetVrTeleportMonitorTracking();
+        return 0.0f; // Dormant until a window opts in
+    }
+
+    EnsureVrTeleportDataRefs();
+
+    const bool vrEnabled = (gVrEnabledRef != nullptr && XPLMGetDatai(gVrEnabledRef) != 0);
+    if (!vrEnabled) {
+        ResetVrTeleportMonitorTracking();
+        return 0.50f;
+    }
+
+    bool anyVisibleInVr = false;
+    for (ImgWindow* w : list) {
+        if (w && w->mWindowID && w->GetVisible() && w->IsInVR()) {
+            anyVisibleInVr = true;
+            break;
+        }
+    }
+    if (!anyVisibleInVr) {
+        ResetVrTeleportMonitorTracking();
+        return 0.25f;
+    }
+
+    const bool onGround   = (gVrTeleportOnGroundRef != nullptr && XPLMGetDatai(gVrTeleportOnGroundRef) != 0);
+    const bool isExternal = (gViewIsExternalRef != nullptr && XPLMGetDatai(gViewIsExternalRef) != 0);
+    const bool useWorldCam = (onGround || isExternal);
+
+    double curX = 0.0, curY = 0.0, curZ = 0.0;
+    bool haveCoords = false;
+    if (useWorldCam && gViewXRef && gViewYRef && gViewZRef) {
+        // Laminar DataRef contract: during external VR walkaround (teleport_on_ground == 1),
+        // pilots_head_* is unreliable; use camera view_x/y/z minus aircraft local_x/y/z so
+        // external chase cameras in flight never false-trigger while ramp walkaround hops do.
+        const double refX = gLocalXRef ? XPLMGetDatad(gLocalXRef) : 0.0;
+        const double refY = gLocalYRef ? XPLMGetDatad(gLocalYRef) : 0.0;
+        const double refZ = gLocalZRef ? XPLMGetDatad(gLocalZRef) : 0.0;
+        curX = static_cast<double>(XPLMGetDataf(gViewXRef)) - refX;
+        curY = static_cast<double>(XPLMGetDataf(gViewYRef)) - refY;
+        curZ = static_cast<double>(XPLMGetDataf(gViewZRef)) - refZ;
+        haveCoords = true;
+    } else if (gPilotsHeadXRef && gPilotsHeadYRef && gPilotsHeadZRef) {
+        curX = static_cast<double>(XPLMGetDataf(gPilotsHeadXRef));
+        curY = static_cast<double>(XPLMGetDataf(gPilotsHeadYRef));
+        curZ = static_cast<double>(XPLMGetDataf(gPilotsHeadZRef));
+        haveCoords = true;
+    }
+
+    if (!haveCoords) {
+        return 0.25f;
+    }
+
+    VrTeleportMonitorState& st = GetVrTeleportMonitorState();
+    if (!st.hasSample) {
+        st.hasSample      = true;
+        st.lastX          = curX;
+        st.lastY          = curY;
+        st.lastZ          = curZ;
+        st.lastOnGround   = onGround;
+        st.lastIsExternal = isExternal;
+        return 0.10f;
+    }
+
+    const bool modeFlipped = (onGround != st.lastOnGround) || (isExternal != st.lastIsExternal);
+    bool stepDetected = modeFlipped;
+    if (!modeFlipped) {
+        const double dx = curX - st.lastX;
+        const double dy = curY - st.lastY;
+        const double dz = curZ - st.lastZ;
+        const double distSq = dx * dx + dy * dy + dz * dz;
+        const double thresh = static_cast<double>(s_VrTeleportDistanceThreshold);
+        if (distSq >= thresh * thresh) {
+            stepDetected = true;
+        }
+    }
+
+    st.lastX          = curX;
+    st.lastY          = curY;
+    st.lastZ          = curZ;
+    st.lastOnGround   = onGround;
+    st.lastIsExternal = isExternal;
+
+    if (stepDetected) {
+        st.recenterPending = true;
+        st.settleElapsed   = 0.0f;
+    } else if (st.recenterPending) {
+        st.settleElapsed += (inElapsedSinceLastCall > 0.0f) ? inElapsedSinceLastCall : 0.05f;
+        if (st.settleElapsed >= s_VrTeleportSettleDelay) {
+            st.recenterPending = false;
+            st.settleElapsed   = 0.0f;
+
+            // Snapshot list in case any subclass hook mutates registration during recenter.
+            std::vector<ImgWindow*> snapshot = list;
+            for (ImgWindow* w : snapshot) {
+                if (w && w->mWindowID && w->GetVisible() && w->IsInVR() &&
+                    !w->IsWindowMoving() && !w->mMouseBtnDown[0] && !w->mMouseBtnDown[1]) {
+                    w->RecenterInVR();
+                }
+            }
+        }
+    }
+
+    return st.recenterPending ? 0.05f : 0.10f;
+}
+
 void
 ImgWindow::SetDynamicCursorQueryCallback(DynamicCursorQueryFn fn)
 {
@@ -5301,6 +5591,11 @@ void ImgWindow::Shutdown() {
         XPLMDestroyFlightLoop(sSelfDestructHandler);
         sSelfDestructHandler = nullptr;
     }
+    if (sVrTeleportHandler != nullptr) {
+        XPLMDestroyFlightLoop(sVrTeleportHandler);
+        sVrTeleportHandler = nullptr;
+    }
+    ResetVrTeleportMonitorOnShutdown();
 }
 
 ImTextureID ImgWindow::RegisterNamedTexture(const std::string& name, const unsigned char* rgba_pixels, int width, int height)
@@ -5510,6 +5805,7 @@ std::queue<XPLMCommandRef>                      ImgWindow::sPendingCommands;
 std::queue<std::function<void()>>               ImgWindow::sPendingActions;
 std::vector<ImgWindow::PendingPositioningMode>  ImgWindow::sPendingPositioningModes;
 XPLMFlightLoopID                                ImgWindow::sSelfDestructHandler = nullptr;
+XPLMFlightLoopID                                ImgWindow::sVrTeleportHandler   = nullptr;
 ImgWindow::DynamicCursorQueryFn                 ImgWindow::sDynamicCursorQueryFn = nullptr;
 
 float

@@ -39,6 +39,7 @@
 // e.g., v2.0.0 becomes 20000. v1.12.3 becomes 11203.
 #define IMGWINDOW_VERSION       "2.8.0"
 #define IMGWINDOW_VERSION_NUM   20800
+#define IMGWINDOW_VR_RECENTER_DEFINED 1
 
 #include "SystemGL.h"
 
@@ -639,6 +640,31 @@ public:
      *  and automatically unregistered in ~ImgWindow() if destroyed before dispatch. */
     void DeferPositioningMode (XPLMWindowPositioningMode inPosMode,
                                int                       inMonitorIdx = -1);
+
+    /** Respawns a visible VR window directly in front of the pilot's current headset
+     *  pose by bouncing xplm_WindowPositionFree -> xplm_WindowVR while preserving its
+     *  current VR boxel dimensions and saved pre-VR 2D geometry.
+     *  No-op when hidden or not in VR. Safe to call inside buildInterface()/DrawWindowCB
+     *  (automatically coalesces and defers onto the next flight loop tick). */
+    void RecenterInVR ();
+
+    /** Opt-in automatic VR recentering after X-Plane VR teleport hops (cockpit/cabin
+     *  teleports via aircraft-local pilots_head_x/y/z and external walkaround teleports
+     *  via sim/graphics/VR/teleport_on_ground + aircraft-relative camera coordinates).
+     *  Default is false on base ImgWindow (true on ephemeral ImgToastWindow / ImgTickerWindow).
+     *  Zero flight-loop overhead when no window opts in. */
+    void SetVrFollowOnTeleport (bool enable);
+    bool GetVrFollowOnTeleport () const { return mVrFollowOnTeleport; }
+
+    /** Tunes the spatial jump threshold (in meters, default 0.75m, clamped [0.25..10.0])
+     *  used by the opt-in VR teleport detector. */
+    static void  SetVrTeleportDistanceThreshold (float meters);
+    static float GetVrTeleportDistanceThreshold ();
+
+    /** Tunes the post-teleport settle delay (in seconds, default 0.20s, clamped [0.0..2.0])
+     *  before opted-in VR windows call RecenterInVR(). */
+    static void  SetVrTeleportSettleDelay (float seconds);
+    static float GetVrTeleportSettleDelay ();
 
     /** Bring window to front of Z-order */
     void BringWindowToFront () { XPLMBringWindowToFront(mWindowID); }
@@ -1245,6 +1271,12 @@ private:
     static std::queue<std::function<void()>>    sPendingActions;
     static std::vector<PendingPositioningMode>  sPendingPositioningModes;
     static XPLMFlightLoopID                     sSelfDestructHandler;
+    static XPLMFlightLoopID                     sVrTeleportHandler;
+    static float VrTeleportMonitorCallback(
+        float inElapsedSinceLastCall,
+        float inElapsedTimeSinceLastFlightLoop,
+        int   inCounter,
+        void *inRefcon);
     static DynamicCursorQueryFn                 sDynamicCursorQueryFn;
 
     bool IsEffectiveImgCursorEnabled() const;
@@ -1488,6 +1520,8 @@ private:
     bool  mHasPendingVrGeom           = false;
     int   mPendingVrGeomW             = 0;
     int   mPendingVrGeomH             = 0;
+    bool  mPendingVrRecenter          = false;
+    bool  mVrFollowOnTeleport         = false;
 
     /** Minimum boxel travel before a drag-area press becomes an active window move-drag (0 = immediate). */
     int   mMoveDragThreshold          = 0;
