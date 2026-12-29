@@ -14,6 +14,7 @@ jobs:
   build-downstream:
     name: Build on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -62,4 +63,4 @@ jobs:
 
       # 5. Build the complete plugin binary across all 3 platforms
       - name: Build plugin binary
-        run: cmake --build imgui4xp/build --config ${{ env.BUILD_TYPE }} --verbose
+        run: cmake --build imgui4xp/build --config ${{ env.BUILD_TYPE }} --parallel --verbose
