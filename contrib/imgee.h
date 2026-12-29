@@ -154,7 +154,7 @@ namespace ImgWindowImGeeBridge {
         if (!f.IsLoaded()) return;
         if (f.regular)         ImGui::SetFontRole(ImGui::ImFontRole::Regular,         f.regular);
         if (f.title)           ImGui::SetFontRole(ImGui::ImFontRole::Title,           f.title);
-        if (f.small)           ImGui::SetFontRole(ImGui::ImFontRole::Small,           f.small);
+        if (f.smallFont)       ImGui::SetFontRole(ImGui::ImFontRole::Small,           f.smallFont);
         if (f.bold)            ImGui::SetFontRole(ImGui::ImFontRole::Bold,            f.bold);
         if (f.boldLarge)       ImGui::SetFontRole(ImGui::ImFontRole::BoldLarge,       f.boldLarge);
         if (f.monospace)       ImGui::SetFontRole(ImGui::ImFontRole::Monospace,       f.monospace);
@@ -164,7 +164,7 @@ namespace ImgWindowImGeeBridge {
         if (f.boldLarge)       ImGui::SetFontRole(ImGui::ImFontRole::Heading1,        f.boldLarge);
         if (f.title)           ImGui::SetFontRole(ImGui::ImFontRole::Heading2,        f.title);
         if (f.bold)            ImGui::SetFontRole(ImGui::ImFontRole::Heading3,        f.bold);
-        if (f.small)           ImGui::SetFontRole(ImGui::ImFontRole::Tiny,            f.small);
+        if (f.smallFont)       ImGui::SetFontRole(ImGui::ImFontRole::Tiny,            f.smallFont);
 #if defined(IMGEE_FONT_ROLE_MEDIUM_DEFINED)
         if (f.medium)          ImGui::SetFontRole(ImGui::ImFontRole::Medium,          f.medium);
 #endif

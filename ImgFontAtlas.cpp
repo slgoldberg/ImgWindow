@@ -444,7 +444,7 @@ StandardFonts ImgFontAtlas::LoadStandardFonts(const StandardFontPackConfig& cfg)
     // Canonical 9-slot ImGee atlas order (Slots 0..8) + Slot 9 Medium 500 (dark-on-light crisp stems)
     out.regular         = loadCompressed(gf_roboto_regular_400_compressed_data,     static_cast<int>(gf_roboto_regular_400_compressed_size),     baseSz,    "Roboto-Regular");
     out.title           = loadCompressed(gf_roboto_medium_compressed_data,          static_cast<int>(gf_roboto_medium_compressed_size),          titleSz,   "Roboto-Medium");
-    out.small           = loadCompressed(gf_roboto_regular_400_compressed_data,     static_cast<int>(gf_roboto_regular_400_compressed_size),     smallSz,   "Roboto-Small");
+    out.smallFont       = loadCompressed(gf_roboto_regular_400_compressed_data,     static_cast<int>(gf_roboto_regular_400_compressed_size),     smallSz,   "Roboto-Small");
     out.bold            = loadCompressed(gf_roboto_bold_compressed_data,            static_cast<int>(gf_roboto_bold_compressed_size),            baseSz,    "Roboto-Bold");
     out.boldLarge       = loadCompressed(gf_roboto_bold_compressed_data,            static_cast<int>(gf_roboto_bold_compressed_size),            titleSz,   "Roboto-BoldLarge");
     out.monospace       = loadCompressed(gf_robotomono_regular_400_compressed_data, static_cast<int>(gf_robotomono_regular_400_compressed_size), baseSz,    "RobotoMono-Regular");
@@ -521,7 +521,7 @@ StandardFonts ImgFontAtlas::LoadStandardFontsFromDirectory(
 
     out.regular         = loadFileOrDefault(pReg,   baseSz,    "Std-Regular");
     out.title           = loadFileOrDefault(pMed,   titleSz,   "Std-Title");
-    out.small           = loadFileOrDefault(pReg,   smallSz,   "Std-Small");
+    out.smallFont       = loadFileOrDefault(pReg,   smallSz,   "Std-Small");
     out.bold            = loadFileOrDefault(pBold,  baseSz,    "Std-Bold");
     out.boldLarge       = loadFileOrDefault(pBold,  titleSz,   "Std-BoldLarge");
     out.monospace       = loadFileOrDefault(pMono,  baseSz,    "Std-Mono");

@@ -84,7 +84,7 @@ struct StandardFontPackConfig {
 struct StandardFonts {
     ImFont* regular         = nullptr; // Slot 0: Regular 400 (baseSizePx)
     ImFont* title           = nullptr; // Slot 1: Medium 500 (baseSizePx + titleSizeDelta)
-    ImFont* small           = nullptr; // Slot 2: Regular 400 (baseSizePx + smallSizeDelta)
+    ImFont* smallFont       = nullptr; // Slot 2: Regular 400 (baseSizePx + smallSizeDelta) -- avoids Windows <rpcndr.h> `#define small char`
     ImFont* bold            = nullptr; // Slot 3: Bold 700 (baseSizePx)
     ImFont* boldLarge       = nullptr; // Slot 4: Bold 700 (baseSizePx + titleSizeDelta)
     ImFont* monospace       = nullptr; // Slot 5: Mono Regular 400 (baseSizePx)
