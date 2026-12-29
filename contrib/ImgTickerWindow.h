@@ -583,8 +583,10 @@ protected:
         renderCfg.config_open        = mQuickConfigOpen;
 #endif
 
+        // Place Quick-Config strip on the ANCHORED edge (below bottom-anchored tickers,
+        // above top-anchored tickers) so zooming never shifts the strip under the cursor.
         const bool anchoredBottom = mHasUserPlaced2D ? (mUserPlacedAnchorYFrac >= 0.5f) : (mScreenAnchor.y >= 0.5f);
-        const bool stripOnTop     = mQuickConfigOpen && anchoredBottom;
+        const bool stripOnTop     = mQuickConfigOpen && !anchoredBottom;
         ImVec2 stripSz(0.0f, 0.0f);
         if (stripOnTop) {
             stripSz = BuildQuickConfigStrip((std::max)(310.0f, static_cast<float>(mLastWrapW) - 2.0f));

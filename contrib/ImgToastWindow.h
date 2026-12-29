@@ -629,10 +629,14 @@ protected:
         renderCfg.config_open        = mQuickConfigOpen;
 #endif
 
-        const bool stripOnTop = mQuickConfigOpen && mConfig.grow_upward;
+        // Place Quick-Config strip on the ANCHORED edge (below bottom-anchored cards,
+        // above top-anchored cards) so zooming the card never moves the strip out from
+        // under the user's cursor.
+        const bool anchoredBottom = mHasUserPlaced2D ? (mUserPlacedAnchorYFrac >= 0.5f) : (mScreenAnchor.y >= 0.5f);
+        const bool stripOnTop     = mQuickConfigOpen && !anchoredBottom;
         ImVec2 stripSz(0.0f, 0.0f);
         if (stripOnTop) {
-            stripSz = BuildQuickConfigStrip((std::max)(mConfig.min_width, static_cast<float>(mLastWrapW) - 2.0f));
+            stripSz = BuildQuickConfigStrip((std::max)(mConfig.min_width * mConfig.zoom_scale, static_cast<float>(mLastWrapW) - 2.0f));
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
         }
 

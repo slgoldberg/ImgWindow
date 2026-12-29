@@ -258,7 +258,10 @@ inline void ApplyActions(
                 float newZoom = std::round((oldZoom + dir * step) * 100.0f) * 0.01f;
                 newZoom = (std::max)(minZ, (std::min)(maxZ, newZoom));
                 if (std::fabs(newZoom - oldZoom) > 0.001f) {
-                    state.viewport.SetZoom(newZoom);
+                    // Use state.SetZoom() (not viewport.SetZoom()) so _committed_zoom stays
+                    // synced with the immediately resized window and 100% / slider resets
+                    // always scale from the true current zoom instead of a stale baseline.
+                    state.SetZoom(newZoom);
                     win.SetCurrentZoomScale(state.GetZoom());
                     if (host.scale_on_zoom) {
                         win.ScaleWindowGeometry(oldZoom, state.GetZoom());

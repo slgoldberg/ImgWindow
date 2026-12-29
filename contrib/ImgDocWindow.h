@@ -191,24 +191,37 @@ public:
     const std::string& GetCompanionPdfPath() const { return mPdfPath; }
 
 #if defined(IMGEE_ATTRIBUTION_BADGE_DEFINED)
-    /** Opt-in turnkey helper: defers opening (or focusing) a shared "About ImGee"
-     *  ImgDocWindow populated with ImGui::GetAboutImGeeMarkdown() (zero external
-     *  .md files required; destroyed automatically inside ImgWindow::Shutdown()).
-     *  Safe to call from inside buildInterface() or ImGeeBadge's on_click callback. */
+    /** Opt-in turnkey helper: defers opening (or focusing) a shared "ImGee User Guide"
+     *  ImgDocWindow populated with ImGui::GetImGeeUserGuideMarkdown() (or GetAboutImGeeMarkdown()
+     *  fallback; zero external .md files required; destroyed automatically inside ImgWindow::Shutdown()).
+     *  Safe to call from inside buildInterface() or ImGeeBadge's on_click / on_open_guide callbacks. */
     static void OpenAboutImGee(const char* customMarkdownPath = nullptr)
     {
         const std::string customPath = (customMarkdownPath && customMarkdownPath[0])
             ? std::string(customMarkdownPath)
             : std::string();
-        ImgWindow::DeferAction([customPath]() {
+#if defined(IMGEE_USER_GUIDE_LAUNCHER_DEFINED)
+        const char* defaultMd    = ImGui::GetImGeeUserGuideMarkdown();
+        const char* defaultTitle = "ImGee User Guide";
+        static constexpr int kDefaultGuideW = 760;
+        static constexpr int kDefaultGuideH = 600;
+#else
+        const char* defaultMd    = ImGui::GetAboutImGeeMarkdown();
+        const char* defaultTitle = "About ImGee";
+        static constexpr int kDefaultGuideW = 620;
+        static constexpr int kDefaultGuideH = 520;
+#endif
+        const std::string mdText(defaultMd ? defaultMd : "");
+        const std::string winTitle(defaultTitle);
+        ImgWindow::DeferAction([customPath, mdText, winTitle]() {
             ImgDocWindow*& win = aboutImGeeWindowSlot();
             if (!win) {
-                win = new ImgDocWindow("About ImGee", 620, 520);
-                win->SetFallbackMarkdown(ImGui::GetAboutImGeeMarkdown());
+                win = new ImgDocWindow(winTitle, kDefaultGuideW, kDefaultGuideH);
+                win->SetFallbackMarkdown(mdText);
                 if (!customPath.empty()) {
                     win->LoadMarkdownFile(customPath);
                 } else {
-                    win->SetMarkdownText(ImGui::GetAboutImGeeMarkdown());
+                    win->SetMarkdownText(mdText);
                 }
                 ImgWindow::AddShutdownHandler(&ImgDocWindow::shutdownAboutImGeeWindow);
             } else if (!customPath.empty() && win->GetDocumentPath().empty()) {
@@ -220,12 +233,41 @@ public:
     }
 
     /** Direct ImGeeAttributionConfig::on_click callback adapter that launches the
-     *  searchable "About ImGee" ImgDocWindow (optional userData: const char* path
-     *  override, or nullptr for embedded ImGui::GetAboutImGeeMarkdown()). */
+     *  searchable ImGee User Guide ImgDocWindow (optional userData: const char* path
+     *  override, or nullptr for the built-in embedded guide). */
     static void OnClickOpenAboutImGee(void* userData)
     {
         OpenAboutImGee(static_cast<const char*>(userData));
     }
+
+#if defined(IMGEE_USER_GUIDE_LAUNCHER_DEFINED)
+    /** ImGeeOpenGuideCallback implementation auto-registered with ImGui::SetImGeeUserGuideLauncher()
+     *  whenever contrib/ImgDocWindow.h is included. Opens or focuses the singleton searchable
+     *  ImGee User Guide ImgDocWindow cleanly deferred out of buildInterface(). */
+    static void LaunchImGeeUserGuide(const char* markdownText, const char* title, void* /*userData*/)
+    {
+        const std::string mdText = (markdownText && markdownText[0])
+            ? std::string(markdownText)
+            : std::string(ImGui::GetImGeeUserGuideMarkdown() ? ImGui::GetImGeeUserGuideMarkdown() : "");
+        const std::string winTitle = (title && title[0]) ? std::string(title) : std::string("ImGee User Guide");
+        ImgWindow::DeferAction([mdText, winTitle]() {
+            ImgDocWindow*& win = aboutImGeeWindowSlot();
+            if (!win) {
+                win = new ImgDocWindow(winTitle, 760, 600);
+                win->SetFallbackMarkdown(mdText);
+                win->SetMarkdownText(mdText);
+                ImgWindow::AddShutdownHandler(&ImgDocWindow::shutdownAboutImGeeWindow);
+            } else {
+                win->SetWindowTitle(winTitle);
+                if (!mdText.empty()) {
+                    win->SetMarkdownText(mdText);
+                }
+            }
+            win->SetVisible(true);
+            win->BringWindowToFront();
+        });
+    }
+#endif
 #endif
 
     // ------------------------------------------------------------------------
@@ -1063,6 +1105,23 @@ private:
     bool mLegacyFlightLoopRegistered = false;
 #endif
 };
+
+// Auto-register ImgDocWindow as ImGee's built-in User Guide launcher whenever both headers
+// are present so every ImGeeBadge InfoBox automatically displays "Open ImGee User Guide"
+// with zero per-plugin wiring (preserving any custom launcher registered earlier).
+#if defined(IMGEE_USER_GUIDE_LAUNCHER_DEFINED) && !defined(IMGWINDOW_USER_GUIDE_LAUNCHER_AUTOWIRED)
+#define IMGWINDOW_USER_GUIDE_LAUNCHER_AUTOWIRED
+namespace ImgWindowDocBridge {
+    struct AutoWireImGeeUserGuideLauncher {
+        AutoWireImGeeUserGuideLauncher() {
+            if (ImGui::GetImGeeUserGuideLauncher() == nullptr) {
+                ImGui::SetImGeeUserGuideLauncher(&ImgDocWindow::LaunchImGeeUserGuide, nullptr);
+            }
+        }
+    };
+    static AutoWireImGeeUserGuideLauncher s_AutoWireImGeeUserGuideLauncher;
+} // namespace ImgWindowDocBridge
+#endif
 
 #endif // defined(IMGUI_DOC_VIEWER_H)
 
