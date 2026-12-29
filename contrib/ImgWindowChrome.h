@@ -82,6 +82,9 @@ inline ImGui::WindowChromeHost MakeHost(
 #if defined(IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED)
     host.supports_right_drag_move = !win.IsPoppedOut() && !win.IsInVR() && win.IsSelfDecorated() && win.CanMove();
 #endif
+#if defined(IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED)
+    host.vr_follow_on_teleport    = win.GetVrFollowOnTeleport();
+#endif
     return host;
 }
 
@@ -227,6 +230,14 @@ inline void ApplyActions(
             act.want_popout ? xplm_WindowPopOut : xplm_WindowPositionFree,
             -1);
     }
+
+#if defined(IMGEE_WINDOW_CHROME_VR_FOLLOW_DEFINED)
+    // 8b. VR-only Row-1 "Follow on Teleport" toggle (zero pixels in 2D / Pop-Out)
+    if (act.vr_follow_toggled && host.is_in_vr) {
+        win.SetVrFollowOnTeleport(act.want_vr_follow);
+        win.MarkUserStateDirty();
+    }
+#endif
 
     // 9. Per-window dynamic cursor handling toggle
     if (act.cursors_changed) {

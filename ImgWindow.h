@@ -282,9 +282,10 @@ struct WindowPersistenceState {
     int                   vrHeight        = 0;
     int                   logicalContentW = 0;
     int                   logicalContentH = 0;
-    WindowAnchor          anchor          = WindowAnchor::TopLeft();
-    float                 zoomScale       = 1.0f;
+    WindowAnchor          anchor             = WindowAnchor::TopLeft();
+    float                 zoomScale          = 1.0f;
     WindowDockPersistence dock{};
+    bool                  vrFollowOnTeleport = false;
 };
 
 class

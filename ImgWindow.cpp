@@ -4711,6 +4711,7 @@ ImgWindow::ExportWindowState() const
         st.dock.monitorIndex = -1;
         st.dock.edgeFraction = 0.5f;
     }
+    st.vrFollowOnTeleport = mVrFollowOnTeleport;
     return st;
 }
 
@@ -4771,6 +4772,8 @@ ImgWindow::ImportWindowState(const WindowPersistenceState& state, WindowSanitize
             mSavedDockIntentFraction = ImClamp(state.dock.edgeFraction, 0.0f, 1.0f);
         }
     }
+
+    SetVrFollowOnTeleport(state.vrFollowOnTeleport);
 
     mSuppressDirtyNotify = prevSuppress;
     return true;
@@ -4874,6 +4877,9 @@ ImgWindow::ExportWindowStateString(char* outBuf, size_t cap) const
                   DockVisibilityToStr(st.dock.visibility),
                   DockExpandModeToStr(st.dock.expandMode));
     }
+    if (st.vrFollowOnTeleport) {
+        appendFmt(";vrf=1");
+    }
 
     outBuf[pos] = '\0';
     return pos;
@@ -4895,8 +4901,9 @@ ImgWindow::ImportWindowStateString(const char* str, WindowSanitizeMode sanitizeM
     }
 
     WindowPersistenceState st = ExportWindowState();
-    st.dock.state = WindowDockState::Floating;
-    st.dock.edge  = DockEdge::None;
+    st.dock.state         = WindowDockState::Floating;
+    st.dock.edge          = DockEdge::None;
+    st.vrFollowOnTeleport = false;
     bool parsedAny = false;
 
     const char* p = str;
@@ -4985,6 +4992,12 @@ ImgWindow::ImportWindowStateString(const char* str, WindowSanitizeMode sanitizeM
             if (n >= 1) {
                 st.dock.visibility = StrToDockVisibility(visStr, std::strlen(visStr));
                 if (n >= 2) st.dock.expandMode = StrToDockExpandMode(expStr, std::strlen(expStr));
+                parsedAny = true;
+            }
+        } else if (keyLen == 3 && std::strncmp(tokStart, "vrf", 3) == 0) {
+            int vrf = 0;
+            if (std::sscanf(vbuf, "%d", &vrf) == 1) {
+                st.vrFollowOnTeleport = (vrf != 0);
                 parsedAny = true;
             }
         }

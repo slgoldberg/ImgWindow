@@ -692,10 +692,11 @@ private:
         const float topBarY  = isSelfResizable2D ? 8.0f : (std::max)(6.0f, style.WindowPadding.y * 0.75f);
         const float barItemH = 20.0f;
         const float closeW   = 22.0f;
-        const bool  showClose  = mConfig.showCloseButton;
-        const bool  showPopOut = mConfig.showPopOutButton && !inVR;
-        const float leftBtnsW  = showClose ? closeW : 0.0f;
-        const float popW       = showPopOut ? 22.0f : 0.0f;
+        const bool  showClose    = mConfig.showCloseButton;
+        const bool  showPopOut   = mConfig.showPopOutButton && !inVR;
+        const bool  showVrFollow = inVR;
+        const float leftBtnsW    = showClose ? closeW : 0.0f;
+        const float rightBtnW    = (showPopOut || showVrFollow) ? 22.0f : 0.0f;
 
         // 1. Far-left [X] Close button (rendered in both 2D in-sim and VR)
         if (showClose) {
@@ -731,10 +732,10 @@ private:
 
         // 2. Far-right [Pop-Out] button (2D in-sim only -- hidden in VR)
         if (showPopOut) {
-            const float popX = (std::max)(padX + leftBtnsW + 24.0f, winSz.x - padX - popW);
+            const float popX = (std::max)(padX + leftBtnsW + 24.0f, winSz.x - padX - rightBtnW);
             ImGui::SetCursorPos(ImVec2(popX, topBarY));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            const bool popClicked = ImGui::Button("##img_doc_row1_popout", ImVec2(popW, barItemH));
+            const bool popClicked = ImGui::Button("##img_doc_row1_popout", ImVec2(rightBtnW, barItemH));
             const bool popHovered = ImGui::IsItemHovered();
             const ImVec2 pMin = ImGui::GetItemRectMin();
             const ImVec2 pMax = ImGui::GetItemRectMax();
@@ -756,13 +757,86 @@ private:
             if (popClicked) {
                 cbPopOutToggled(true, this);
             }
+        } else if (showVrFollow) {
+            // 2b. VR-only far-right [VR Follow on Teleport] toggle (occupies the hidden Pop-Out slot)
+            const bool  vrFollow = GetVrFollowOnTeleport();
+            const float vrfX     = (std::max)(padX + leftBtnsW + 24.0f, winSz.x - padX - rightBtnW);
+            ImGui::SetCursorPos(ImVec2(vrfX, topBarY));
+            ImVec4 acc = style.Colors[ImGuiCol_CheckMark];
+            if (acc.w < 0.25f) acc = ImVec4(0.26f, 0.62f, 0.96f, 1.0f);
+            if (vrFollow) {
+                ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(acc.x, acc.y, acc.z, isLightBg ? 0.24f : 0.30f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(acc.x, acc.y, acc.z, isLightBg ? 0.34f : 0.42f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(acc.x, acc.y, acc.z, isLightBg ? 0.44f : 0.54f));
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Button,        isLightBg ? ImVec4(0.76f, 0.78f, 0.82f, 0.50f) : ImVec4(0.32f, 0.34f, 0.38f, 0.36f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, isLightBg ? ImVec4(0.68f, 0.72f, 0.78f, 0.72f) : ImVec4(0.42f, 0.46f, 0.52f, 0.58f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  isLightBg ? ImVec4(0.60f, 0.65f, 0.72f, 0.85f) : ImVec4(0.50f, 0.54f, 0.60f, 0.72f));
+            }
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+            const bool vrfClicked = ImGui::Button("##img_doc_row1_vr_follow", ImVec2(rightBtnW, barItemH));
+            const bool vrfHovered = ImGui::IsItemHovered();
+            const ImVec2 fMin = ImGui::GetItemRectMin();
+            const ImVec2 fMax = ImGui::GetItemRectMax();
+            const ImVec2 fCtr(0.5f * (fMin.x + fMax.x), 0.5f * (fMin.y + fMax.y));
+            const float  fSz  = ImGui::GetFontSize() * 0.86f;
+            ImVec4 glyphCol = vrFollow
+                ? acc
+                : (vrfHovered ? style.Colors[ImGuiCol_Text] : style.Colors[ImGuiCol_TextDisabled]);
+            if (!vrFollow && !vrfHovered && glyphCol.w < 0.45f) {
+                glyphCol = style.Colors[ImGuiCol_Text];
+                glyphCol.w *= 0.68f;
+            }
+            const ImU32 fCol = ImGui::GetColorU32(glyphCol);
+            bool drewGlyph = false;
+#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
+            {
+                const ImVec2 tl(std::floor(fCtr.x - fSz * 0.5f + 0.5f), std::floor(fCtr.y - fSz * 0.5f + 0.5f));
+                drewGlyph = ImGui::DrawIconUnified(dl, tl, fSz, fCol, "magnet", nullptr, true, nullptr);
+            }
+#endif
+            if (!drewGlyph && dl) {
+                // Crisp fallback U-magnet glyph (open at top, two pole tips + rounded arch bottom)
+                const float r  = fSz * 0.34f;
+                const float sw = (std::max)(1.6f, fSz * 0.16f);
+                const float topY = fCtr.y - r * 0.95f;
+                const float midY = fCtr.y + r * 0.05f;
+                dl->PathClear();
+                dl->PathLineTo(ImVec2(fCtr.x - r, topY));
+                dl->PathLineTo(ImVec2(fCtr.x - r, midY));
+                dl->PathArcTo(ImVec2(fCtr.x, midY), r, 3.14159265f, 0.0f, 12);
+                dl->PathLineTo(ImVec2(fCtr.x + r, topY));
+                dl->PathStroke(fCol, 0, sw);
+                const float tipH = (std::max)(1.6f, fSz * 0.17f);
+                const ImU32 tipCol = vrFollow ? IM_COL32(255, 255, 255, 235) : fCol;
+                dl->AddLine(ImVec2(fCtr.x - r, topY), ImVec2(fCtr.x - r, topY + tipH), tipCol, sw);
+                dl->AddLine(ImVec2(fCtr.x + r, topY), ImVec2(fCtr.x + r, topY + tipH), tipCol, sw);
+            }
+            if (vrFollow && dl) {
+                dl->AddRect(fMin, fMax, ImGui::GetColorU32(ImVec4(acc.x, acc.y, acc.z, 0.80f)), style.FrameRounding, 0, 1.0f);
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(3);
+            if (vrfHovered) {
+                ImGui::DocViewerDetail::SetToolbarCursor(mState, ImGuiMouseCursor_Hand);
+            }
+            ImGui::DocViewerDetail::ShowDelayedTip(
+                ImGui::DocViewerDetail::GetItemIDCompat(),
+                vrfHovered,
+                vrFollow
+                    ? "**VR Follow on Teleport: ON**\n\nThis window follows you after VR seat-hops and external walkarounds.\nClick to leave it parked in place."
+                    : "**VR Follow on Teleport: OFF**\n\nThis window stays parked in 3D space.\nClick to follow you on VR seat-hops and external walkarounds.");
+            if (vrfClicked) {
+                SetVrFollowOnTeleport(!vrFollow);
+                MarkUserStateDirty();
+            }
         }
 
         // 3. Full-width subtle drag strip + centered monospace Title
         const int dragL = static_cast<int>(padX + (showClose ? (leftBtnsW + 6.0f) : 0.0f));
         const int dragR = static_cast<int>((std::max)(
             static_cast<float>(dragL + 24),
-            winSz.x - padX - (showPopOut ? (popW + 6.0f) : 0.0f)));
+            winSz.x - padX - ((showPopOut || showVrFollow) ? (rightBtnW + 6.0f) : 0.0f)));
         const int dragT = static_cast<int>(topBarY);
         const int dragB = static_cast<int>(topBarY + barItemH);
 
