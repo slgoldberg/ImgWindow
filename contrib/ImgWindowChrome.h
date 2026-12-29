@@ -79,6 +79,9 @@ inline ImGui::WindowChromeHost MakeHost(
     host.dock_visibility       = static_cast<int>(win.GetDockConfig().visibility);
     host.dock_expand_mode      = static_cast<int>(win.GetDockConfig().expand_mode);
 #endif
+#if defined(IMGEE_WINDOW_CHROME_DRAG_TOOLTIP_DEFINED)
+    host.supports_right_drag_move = !win.IsPoppedOut() && !win.IsInVR() && win.IsSelfDecorated() && win.CanMove();
+#endif
     return host;
 }
 

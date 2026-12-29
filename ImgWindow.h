@@ -679,6 +679,10 @@ public:
      *  self-decorated dragging? */
     bool IsBeingDragged() const { return dragWhat.wnd && (mMoveDragThreshold == 0 || mMoveDragActive); }
 
+    /** Returns true if this window allows user move-drags (both drag-area left-drag
+     *  and in-sim right-drag-anywhere window movement). */
+    bool CanMove() const { return bCanMove; }
+
     /** Sets the minimum pointer travel (in XPLM boxels) before a press inside a
      *  drag area (or right-drag) transitions into an active window move-drag.
      *  Default is 0 (immediate drag). Set to e.g. 5 on click-or-drag surfaces like

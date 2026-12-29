@@ -780,7 +780,7 @@ private:
             ImGui::DocViewerDetail::ShowDelayedTip(
                 ImGui::GetID("##img_doc_window_drag_bar"),
                 dragHovered,
-                "**Window Drag Bar**\n\nLeft-drag here (or right-drag anywhere inside the window) to move it.");
+                "### Window Drag Bar\nLeft-drag here (or right-drag anywhere inside the window) to move it.");
         }
 
         return topBarY + barItemH + 6.0f;
