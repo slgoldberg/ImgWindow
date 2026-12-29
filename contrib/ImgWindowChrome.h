@@ -230,6 +230,56 @@ inline void ApplyActions(
         win.SetImgCursorHandling(state.dynamic_cursors);
     }
 
+    // 9a. Safe OS-modifier + mouse-wheel shortcuts (2D hovered, no active item/popup):
+    //     - Ctrl/Cmd + Wheel: step zoom by +-5% (when cfg.show_zoom)
+    //     - Alt/Option + Wheel: step Glass opacity by +-5% (strictly when cfg.show_glass && state.transparent_hud)
+    //     Bare wheel is NEVER intercepted here so cockpit/body scroll & sliders stay untouched.
+    if (!host.is_in_vr && !win.IsWindowMoving() &&
+        ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
+        !ImGui::IsAnyItemActive() &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.MouseWheel != 0.0f) {
+            bool isLive = false;
+            const XPLMKeyFlags mods = ImgWindow::GetModifierKeys(&isLive);
+            const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
+            const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
+            const int  dir      = (io.MouseWheel > 0.0f) ? 1 : -1;
+
+            if (ctrlDown && !altDown && cfg.enable_zoom) {
+                const float oldZoom = state.GetZoom();
+                const float step    = (cfg.zoom_wheel_step > 0.0f) ? cfg.zoom_wheel_step : 0.05f;
+                const float minZ    = (cfg.min_zoom > 0.0f) ? cfg.min_zoom : 0.50f;
+                const float maxZ    = (cfg.max_zoom > minZ) ? cfg.max_zoom : 2.50f;
+                float newZoom = std::round((oldZoom + dir * step) * 100.0f) * 0.01f;
+                newZoom = (std::max)(minZ, (std::min)(maxZ, newZoom));
+                if (std::fabs(newZoom - oldZoom) > 0.001f) {
+                    state.viewport.SetZoom(newZoom);
+                    win.SetCurrentZoomScale(state.GetZoom());
+                    if (host.scale_on_zoom) {
+                        win.ScaleWindowGeometry(oldZoom, state.GetZoom());
+                    }
+                    win.MarkUserStateDirty();
+                }
+                io.MouseWheel = 0.0f; // Consume so body sliders/scrollbars do not double-act
+            } else if (altDown && !ctrlDown && cfg.enable_glass && cfg.enable_opacity && state.IsEffectiveGlass(host)) {
+                const float oldOp = state.glass_opacity;
+                const float step  = (cfg.opacity_wheel_step > 0.0f) ? (std::max)(cfg.opacity_wheel_step, 0.05f) : 0.05f;
+                const float minOp = (cfg.glass_opacity_min >= 0.0f) ? cfg.glass_opacity_min : 0.20f;
+                const float maxOp = (cfg.glass_opacity_max > minOp) ? cfg.glass_opacity_max : 1.00f;
+                float newOp = std::round((oldOp + dir * step) * 100.0f) * 0.01f;
+                newOp = (std::max)(minOp, (std::min)(maxOp, newOp));
+                if (std::fabs(newOp - oldOp) > 0.001f) {
+                    state.glass_opacity = newOp;
+                    ApplyWindowBgAlpha(host, state);
+                    win.MarkUserStateDirty();
+                }
+                io.MouseWheel = 0.0f;
+            }
+        }
+    }
+
 #if defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED)
     // 9b. Monitor-Edge Docking toggle & dock preference edits (2D in-sim only)
     if (act.dock_prefs_changed && win.IsDockable()) {

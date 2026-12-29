@@ -180,6 +180,29 @@ public:
     }
     bool GetAllowLeftDragHandle() const { return mAllowLeftDragHandle; }
 
+    /** Enables end-user inline Quick-Config strip (right-click anywhere in 2D or
+     *  left-click [Gear] button in 2D & VR) and Ctrl/Cmd + MouseWheel live zoom.
+     *  Default is true. */
+    void SetAllowUserQuickConfig(bool enable) {
+        mAllowUserQuickConfig = enable;
+        if (!enable) {
+            mQuickConfigOpen = false;
+        }
+    }
+    bool GetAllowUserQuickConfig() const { return mAllowUserQuickConfig; }
+
+    void SetQuickConfigOpen(bool open) {
+        if (!mAllowUserQuickConfig) {
+            mQuickConfigOpen = false;
+            return;
+        }
+        if (open && !mQuickConfigOpen) {
+            mQuickConfigFrozenNow = ResolveXplmTime(-1.0);
+        }
+        mQuickConfigOpen = open;
+    }
+    bool IsQuickConfigOpen() const { return mQuickConfigOpen; }
+
     bool HasUserPlacedPosition() const { return mHasUserPlaced2D; }
 
     bool GetUserPlacedPosition(int& outAnchorX, int& outAnchorY) const {
@@ -503,7 +526,14 @@ protected:
         }
 
         ImGui::TickerFeed& feed = GetFeed();
-        if (!feed.HasLiveItems(mConfig.visible_categories, now)) {
+        const double evalNow =
+#if defined(IMGEE_TICKER_CONFIG_BUTTON_DEFINED)
+            now;
+#else
+            (mQuickConfigOpen && mQuickConfigFrozenNow >= 0.0) ? mQuickConfigFrozenNow : now;
+#endif
+        if (!feed.HasLiveItems(mConfig.visible_categories, evalNow)) {
+            mQuickConfigOpen = false;
             ClearWindowDragArea();
             if (!IsInVR() || !mVrPersistentIdle) {
                 SetVisible(false);
@@ -511,8 +541,34 @@ protected:
             return; // 0 vertices / 0 Panel Graphics draw calls when idle
         }
 
+        // Ctrl/Cmd + MouseWheel live zoom (2D hovered; bare wheel never touches zoom)
+        if (mAllowUserQuickConfig && !IsInVR() && !IsWindowMoving() &&
+            ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows))
+        {
+            ImGuiIO& io = ImGui::GetIO();
+            if (io.MouseWheel != 0.0f) {
+                bool isLive = false;
+                const XPLMKeyFlags mods = ImgWindow::GetModifierKeys(&isLive);
+                const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
+                const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
+                if (ctrlDown && !altDown) {
+                    StepTickerZoom((io.MouseWheel > 0.0f) ? 1 : -1);
+                    io.MouseWheel = 0.0f;
+                }
+            }
+        }
+
+        // Crisp 2D right-click (<= 5px; right-drag > 5px moves window & suppresses release)
+        // toggles the inline Quick-Config strip. Right-click NEVER fires left-click actions.
+        if (mAllowUserQuickConfig && !IsInVR() && !IsWindowMoving() &&
+            ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
+            ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+        {
+            SetQuickConfigOpen(!mQuickConfigOpen);
+        }
+
         ImGui::TickerConfig renderCfg = mConfig;
-        const bool wantWholeCardLeftDrag = mAllowLeftDragHandle && !IsInVR() && !IsPoppedOut();
+        const bool wantWholeCardLeftDrag = mAllowLeftDragHandle && !mQuickConfigOpen && !IsInVR() && !IsPoppedOut();
         if (wantWholeCardLeftDrag) {
             SetWindowDragArea(0, 0, INT_MAX, INT_MAX);
         } else {
@@ -522,20 +578,53 @@ protected:
         // Whole-card click-vs-drag (5px threshold) eliminates the faux top drag pill bar.
         renderCfg.show_drag_handle = false;
 #endif
+#if defined(IMGEE_TICKER_CONFIG_BUTTON_DEFINED)
+        renderCfg.show_config_button = mAllowUserQuickConfig;
+        renderCfg.config_open        = mQuickConfigOpen;
+#endif
 
-        const ImVec2 measured = feed.RenderOverlay(renderCfg, now, nullptr);
-        if (measured.x > 1.0f && measured.y > 1.0f) {
-            ShrinkWrapToMeasured(measured);
+        const bool anchoredBottom = mHasUserPlaced2D ? (mUserPlacedAnchorYFrac >= 0.5f) : (mScreenAnchor.y >= 0.5f);
+        const bool stripOnTop     = mQuickConfigOpen && anchoredBottom;
+        ImVec2 stripSz(0.0f, 0.0f);
+        if (stripOnTop) {
+            stripSz = BuildQuickConfigStrip((std::max)(310.0f, static_cast<float>(mLastWrapW) - 2.0f));
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+        }
+
+        const ImVec2 measured = feed.RenderOverlay(renderCfg, evalNow, nullptr);
+
+#if defined(IMGEE_TICKER_CONFIG_BUTTON_DEFINED)
+        if (mAllowUserQuickConfig && feed.WasConfigClicked()) {
+            SetQuickConfigOpen(!mQuickConfigOpen);
+        }
+#endif
+
+        if (mQuickConfigOpen && !stripOnTop) {
+            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            stripSz = BuildQuickConfigStrip((std::max)(310.0f, measured.x));
+        }
+
+        ImVec2 totalMeasured = measured;
+        if (mQuickConfigOpen && stripSz.x > 1.0f && stripSz.y > 1.0f) {
+            totalMeasured.x = (std::max)(measured.x, stripSz.x);
+            totalMeasured.y = measured.y + 4.0f + stripSz.y;
+        }
+        if (totalMeasured.x > 1.0f && totalMeasured.y > 1.0f) {
+            ShrinkWrapToMeasured(totalMeasured);
         }
 
         if (mOpenHistoryOnStripClick && feed.WasStripClicked()) {
+            mQuickConfigOpen = false;
             SetHistoryLogOpen(true);
             return;
         }
 
-        if (!feed.HasLiveItems(mConfig.visible_categories, now) && (!IsInVR() || !mVrPersistentIdle)) {
-            ClearWindowDragArea();
-            SetVisible(false);
+        if (!feed.HasLiveItems(mConfig.visible_categories, evalNow)) {
+            mQuickConfigOpen = false;
+            if (!IsInVR() || !mVrPersistentIdle) {
+                ClearWindowDragArea();
+                SetVisible(false);
+            }
         }
     }
 
@@ -767,6 +856,154 @@ private:
         }
     }
 
+    void StepTickerZoom(int dir) {
+        const float oldZoom = mConfig.zoom_scale;
+        float newZoom = std::round((oldZoom + dir * 0.05f) * 20.0f) * 0.05f;
+        newZoom = (std::max)(0.60f, (std::min)(2.00f, newZoom));
+        if (std::fabs(newZoom - oldZoom) > 0.001f) {
+            mConfig.zoom_scale = newZoom;
+            MarkUserStateDirty();
+        }
+    }
+
+    void DrawCompactZoomStepper(const char* idPrefix) {
+        char btnId[48];
+        std::snprintf(btnId, sizeof(btnId), "-##%s_zm", idPrefix);
+        if (ImGui::SmallButton(btnId)) {
+            StepTickerZoom(-1);
+        }
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+        if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+        ImGui::SameLine(0.0f, 3.0f);
+        char pctBuf[48];
+        const int pct = static_cast<int>(std::lround(mConfig.zoom_scale * 100.0f));
+        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%##%s_zr", pct, idPrefix);
+        if (ImGui::SmallButton(pctBuf)) {
+            if (std::fabs(mConfig.zoom_scale - 1.0f) > 0.001f) {
+                mConfig.zoom_scale = 1.0f;
+                MarkUserStateDirty();
+            }
+        }
+        if (ImGui::IsItemHovered()) {
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+            ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_ResizeNS);
+#endif
+            if (ImGui::GetIO().MouseWheel != 0.0f) {
+                StepTickerZoom((ImGui::GetIO().MouseWheel > 0.0f) ? 1 : -1);
+                ImGui::GetIO().MouseWheel = 0.0f;
+            }
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::TextMD("Ticker size: click to reset to **100%%**, or scroll wheel");
+#endif
+        }
+        ImGui::SameLine(0.0f, 3.0f);
+        std::snprintf(btnId, sizeof(btnId), "+##%s_zp", idPrefix);
+        if (ImGui::SmallButton(btnId)) {
+            StepTickerZoom(1);
+        }
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+        if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+    }
+
+    ImVec2 BuildQuickConfigStrip(float targetW) {
+        ImFont* regFont = nullptr;
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        regFont = ImGui::GetFont(ImGui::ImFontRole::Regular);
+        if (regFont) {
+            ImGui::ImGeeCompat::PushFont(regFont);
+        }
+#endif
+        const float padX = 8.0f;
+        const float padY = 5.0f;
+        const float fpx  = ImGui::GetStyle().FramePadding.x * 2.0f;
+        const bool showResetPos = !IsInVR() && !IsPoppedOut();
+        float contentW = ImGui::CalcTextSize("Size").x + 4.0f
+                       + (ImGui::CalcTextSize("-").x + fpx) + 3.0f
+                       + (ImGui::CalcTextSize("200%").x + fpx) + 3.0f
+                       + (ImGui::CalcTextSize("+").x + fpx)
+                       + (showResetPos ? (8.0f + ImGui::CalcTextSize("Reset Pos").x + fpx) : 0.0f)
+                       + 6.0f + (ImGui::CalcTextSize("History").x + fpx)
+                       + 5.0f + (ImGui::CalcTextSize("Clear").x + fpx)
+                       + 6.0f + (ImGui::CalcTextSize("Done").x + fpx);
+        const float minStripW = std::ceil(contentW + padX * 2.0f + 6.0f);
+        const float stripW    = (std::max)(targetW, minStripW);
+        const float stripH    = std::ceil(ImGui::GetFrameHeight() + padY * 2.0f + 2.0f);
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.14f, 0.20f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_Border,  ImVec4(0.35f, 0.65f, 0.98f, 0.92f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padX, padY));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f, 4.0f));
+
+#if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19140)
+        ImGui::BeginChild("##img_ticker_qcfg", ImVec2(stripW, stripH), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+#elif defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19000)
+        ImGui::BeginChild("##img_ticker_qcfg", ImVec2(stripW, stripH), ImGuiChildFlags_Border,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+#else
+        ImGui::BeginChild("##img_ticker_qcfg", ImVec2(stripW, stripH), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+#endif
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Size");
+        ImGui::SameLine(0.0f, 4.0f);
+        DrawCompactZoomStepper("kq");
+
+        if (showResetPos) {
+            ImGui::SameLine(0.0f, 8.0f);
+            if (ImGui::SmallButton("Reset Pos##kq_rpos")) {
+                ResetToScreenAnchor();
+                MarkUserStateDirty();
+            }
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+            if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+        }
+
+        ImGui::SameLine(0.0f, 6.0f);
+        bool wantHistory = ImGui::SmallButton("History##kq_hist");
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+        if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+
+        ImGui::SameLine(0.0f, 5.0f);
+        bool wantClear = ImGui::SmallButton("Clear##kq_clr");
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+        if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+
+        ImGui::SameLine(0.0f, 6.0f);
+        bool wantDone = ImGui::SmallButton("Done##kq_done");
+#if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
+        if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+
+        const ImVec2 actualSz = ImGui::GetWindowSize();
+        ImGui::EndChild();
+        ImGui::PopStyleVar(4);
+        ImGui::PopStyleColor(2);
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        if (regFont) {
+            ImGui::PopFont();
+        }
+#endif
+
+        if (wantHistory) {
+            mQuickConfigOpen = false;
+            DeferSafeAction([this]() { SetHistoryLogOpen(true); });
+        } else if (wantClear) {
+            mQuickConfigOpen = false;
+            DeferSafeAction([this]() { ClearLive(); });
+        } else if (wantDone || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            mQuickConfigOpen = false;
+        }
+        return actualSz;
+    }
+
     void BuildPlacementPreviewCard() {
         const float cardW = (std::max)(340.0f, (std::min)(mConfig.max_width, 460.0f));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.14f, 0.20f, 0.96f));
@@ -783,12 +1020,17 @@ private:
         ImGui::BeginChild("##img_ticker_preview", ImVec2(cardW, 0.0f), cflags,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 #else
-        ImGui::BeginChild("##img_ticker_preview", ImVec2(cardW, 88.0f), true,
+        ImGui::BeginChild("##img_ticker_preview", ImVec2(cardW, 108.0f), true,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 #endif
         ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "%s", mPreviewTitle.c_str());
         ImGui::TextWrapped("%s", mPreviewBody.c_str());
         ImGui::Spacing();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Size:");
+        ImGui::SameLine(0.0f, 4.0f);
+        DrawCompactZoomStepper("kp");
+        ImGui::SameLine(0.0f, 12.0f);
         const bool wantClosePreview = ImGui::Button("Done##img_ticker_preview_done");
         const ImVec2 sz = ImGui::GetWindowSize();
         ImGui::EndChild();
@@ -811,6 +1053,9 @@ private:
     bool                     mAvoidTopMenuBar         = true;
     bool                     mAllowRightDragMove      = true;
     bool                     mAllowLeftDragHandle     = true;
+    bool                     mAllowUserQuickConfig    = true;
+    bool                     mQuickConfigOpen         = false;
+    double                   mQuickConfigFrozenNow    = -1.0;
     bool                     mVrPersistentIdle        = false;
     bool                     mHasUserPlaced2D         = false;
     float                    mUserPlacedAnchorXFrac   = 0.5f;
