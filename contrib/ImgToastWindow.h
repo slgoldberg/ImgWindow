@@ -904,7 +904,7 @@ private:
         char pctBuf[48];
         const int pct = static_cast<int>(std::lround(mConfig.zoom_scale * 100.0f));
         const int prevPct = static_cast<int>(std::lround(mPrevZoomScale * 100.0f));
-        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%##%s_zr", pct, idPrefix);
+        std::snprintf(pctBuf, sizeof(pctBuf), "%d%%###%s_zr", pct, idPrefix);
         if (ImGui::SmallButton(pctBuf)) {
             if (std::fabs(mConfig.zoom_scale - 1.0f) > 0.001f) {
                 mPrevZoomScale = mConfig.zoom_scale;
@@ -914,6 +914,7 @@ private:
                 mConfig.zoom_scale = mPrevZoomScale;
                 MarkUserStateDirty();
             }
+            mZoomTooltipSettleFrames = 3;
 #if defined(IMGUI_TOOLTIP_EXT_READY)
             ImGui::TimedTooltip::MarkItemInteracted();
 #endif
@@ -924,19 +925,30 @@ private:
 #endif
             if (ImGui::GetIO().MouseWheel != 0.0f) {
                 StepToastZoom((ImGui::GetIO().MouseWheel > 0.0f) ? 1 : -1);
+                mZoomTooltipSettleFrames = 3;
 #if defined(IMGUI_TOOLTIP_EXT_READY)
                 ImGui::TimedTooltip::MarkItemInteracted();
 #endif
                 ImGui::GetIO().MouseWheel = 0.0f;
             }
         }
+        if (mZoomTooltipSettleFrames > 0) {
+            --mZoomTooltipSettleFrames;
 #if defined(IMGUI_TOOLTIP_EXT_READY)
+            // Keep dismissed_until_unhover latched across the 1-2 ShrinkWrapToMeasured()
+            // resize settle frames so a shifting card never clears the suppression latch.
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+        }
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        // Keep tooltip copy invariant across zoom percentage numbers (the button label
+        // already shows the live %) so every wheel notch preserves the 5s cooldown hash.
         if (pct != 100) {
-            ImGui::TimedTooltip::TextMD("Alert size (**%d%%**)\nScroll wheel to adjust, or click to reset to **100%%**", pct);
+            ImGui::TimedTooltip::TextMD("Alert size -- scroll wheel to adjust, or click to reset to **100%%**");
         } else if (prevPct != 100) {
-            ImGui::TimedTooltip::TextMD("Alert size (**100%%**)\nScroll wheel to adjust, or click to restore **%d%%**", prevPct);
+            ImGui::TimedTooltip::TextMD("Alert size -- scroll wheel to adjust, or click to restore previous size");
         } else {
-            ImGui::TimedTooltip::TextMD("Alert size (**100%%**)\nScroll wheel to adjust");
+            ImGui::TimedTooltip::TextMD("Alert size -- scroll wheel to adjust");
         }
 #endif
         ImGui::SameLine(0.0f, 3.0f);
@@ -1144,8 +1156,9 @@ private:
     bool                 mPlacementPreview   = false;
     int                  mLastWrapW          = 0;
     int                  mLastWrapH          = 0;
-    float                mLastCardW          = 0.0f;
-    float                mPrevZoomScale      = 1.0f;
+    float                mLastCardW               = 0.0f;
+    float                mPrevZoomScale           = 1.0f;
+    int                  mZoomTooltipSettleFrames = 0;
     std::string          mPreviewTitle;
     std::string          mPreviewBody;
     std::function<void(int, int)> mOnPositionChanged;
