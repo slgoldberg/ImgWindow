@@ -558,15 +558,15 @@ protected:
             }
         }
 
-        // Crisp stationary 2D right-click (0px travel; any right-drag >= 1px is ALWAYS a move)
-        // opens the inline Quick-Config strip (open-only so nudging/right-clicking never
-        // accidentally un-locks and drops an active ticker; close via [Done], [Gear], or Esc).
-        if (mAllowUserQuickConfig && !mQuickConfigOpen && !IsInVR() && !IsWindowMoving() &&
+        // Crisp stationary 2D right-click (0px travel; any right-drag >= 1px sets
+        // DidRightButtonDrag() and is ALWAYS a move, never a right-click) toggles
+        // the inline Quick-Config strip cleanly on and off.
+        if (mAllowUserQuickConfig && !IsInVR() && !IsWindowMoving() &&
             !DidRightButtonDrag() &&
             ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
             ImGui::IsMouseReleased(ImGuiMouseButton_Right))
         {
-            SetQuickConfigOpen(true);
+            SetQuickConfigOpen(!mQuickConfigOpen);
         }
 
         ImGui::TickerConfig renderCfg = mConfig;
@@ -886,6 +886,9 @@ private:
         float newZoom = std::round((oldZoom + dir * 0.05f) * 20.0f) * 0.05f;
         newZoom = (std::max)(0.60f, (std::min)(2.00f, newZoom));
         if (std::fabs(newZoom - oldZoom) > 0.001f) {
+            if (std::fabs(newZoom - 1.0f) > 0.001f) {
+                mPrevZoomScale = newZoom;
+            }
             mConfig.zoom_scale = newZoom;
             MarkUserStateDirty();
         }
@@ -896,19 +899,33 @@ private:
         std::snprintf(btnId, sizeof(btnId), "-##%s_zm", idPrefix);
         if (ImGui::SmallButton(btnId)) {
             StepTickerZoom(-1);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
         }
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
 #endif
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        ImGui::TimedTooltip::TextMD("Shrink ticker size by **5%%**");
+#endif
         ImGui::SameLine(0.0f, 3.0f);
         char pctBuf[48];
         const int pct = static_cast<int>(std::lround(mConfig.zoom_scale * 100.0f));
+        const int prevPct = static_cast<int>(std::lround(mPrevZoomScale * 100.0f));
         std::snprintf(pctBuf, sizeof(pctBuf), "%d%%##%s_zr", pct, idPrefix);
         if (ImGui::SmallButton(pctBuf)) {
             if (std::fabs(mConfig.zoom_scale - 1.0f) > 0.001f) {
+                mPrevZoomScale = mConfig.zoom_scale;
                 mConfig.zoom_scale = 1.0f;
                 MarkUserStateDirty();
+            } else if (std::fabs(mPrevZoomScale - 1.0f) > 0.001f) {
+                mConfig.zoom_scale = mPrevZoomScale;
+                MarkUserStateDirty();
             }
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
         }
         if (ImGui::IsItemHovered()) {
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
@@ -916,19 +933,34 @@ private:
 #endif
             if (ImGui::GetIO().MouseWheel != 0.0f) {
                 StepTickerZoom((ImGui::GetIO().MouseWheel > 0.0f) ? 1 : -1);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+                ImGui::TimedTooltip::MarkItemInteracted();
+#endif
                 ImGui::GetIO().MouseWheel = 0.0f;
             }
-#if defined(IMGUI_TOOLTIP_EXT_READY)
-            ImGui::TimedTooltip::TextMD("Ticker size: click to reset to **100%%**, or scroll wheel");
-#endif
         }
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        if (pct != 100) {
+            ImGui::TimedTooltip::TextMD("Ticker size (**%d%%**)\nScroll wheel to adjust, or click to reset to **100%%**", pct);
+        } else if (prevPct != 100) {
+            ImGui::TimedTooltip::TextMD("Ticker size (**100%%**)\nScroll wheel to adjust, or click to restore **%d%%**", prevPct);
+        } else {
+            ImGui::TimedTooltip::TextMD("Ticker size (**100%%**)\nScroll wheel to adjust");
+        }
+#endif
         ImGui::SameLine(0.0f, 3.0f);
         std::snprintf(btnId, sizeof(btnId), "+##%s_zp", idPrefix);
         if (ImGui::SmallButton(btnId)) {
             StepTickerZoom(1);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
         }
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        ImGui::TimedTooltip::TextMD("Enlarge ticker size by **5%%**");
 #endif
     }
 
@@ -1002,28 +1034,58 @@ private:
             if (ImGui::SmallButton("Reset Pos##kq_rpos")) {
                 ResetToScreenAnchor();
                 MarkUserStateDirty();
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+                ImGui::TimedTooltip::MarkItemInteracted();
+#endif
             }
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
             if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::TextMD("Snap ticker back to its default screen anchor position");
 #endif
         }
 
         ImGui::SameLine(0.0f, 5.0f);
         bool wantHistory = ImGui::SmallButton("History##kq_hist");
+        if (wantHistory) {
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+        }
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        ImGui::TimedTooltip::TextMD("Open the searchable ticker history log");
 #endif
 
         ImGui::SameLine(0.0f, 5.0f);
         bool wantClear = ImGui::SmallButton("Clear##kq_clr");
+        if (wantClear) {
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+        }
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        ImGui::TimedTooltip::TextMD("Clear live ticker items *(history is preserved)*");
 #endif
 
         ImGui::SameLine(0.0f, 5.0f);
         bool wantDone = ImGui::SmallButton("Done##kq_done");
+        if (wantDone) {
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+            ImGui::TimedTooltip::MarkItemInteracted();
+#endif
+        }
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
+#endif
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+        ImGui::TimedTooltip::TextMD("Close this toolbar and resume the ticker\n*Tip: press Esc or right-click anytime*");
 #endif
 
         const ImVec2 actualSz = ImGui::GetWindowSize();
@@ -1113,6 +1175,7 @@ private:
     int                      mLastWrapW               = 0;
     int                      mLastWrapH               = 0;
     float                    mLastCardW               = 0.0f;
+    float                    mPrevZoomScale           = 1.0f;
     std::string              mHistoryTitle            = "Ticker History";
     std::vector<std::string> mHistoryCategoryNames;
     std::string              mPreviewTitle;
