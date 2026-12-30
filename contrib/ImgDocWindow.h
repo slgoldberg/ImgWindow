@@ -636,8 +636,8 @@ private:
         mDocTitle = windowTitle;
         SetWindowTitle(windowTitle);
         SetWindowResizingLimits(kDefaultMinWidth, kDefaultMinHeight, kDefaultMaxWidth, kDefaultMaxHeight);
+        SetUnscaledChrome(0, kDefaultChromeH + (IsSelfDecorated() ? 26 : 0));
         SetBaselineWindowSize(initW, initH);
-        SetUnscaledChrome(0, kDefaultChromeH);
 
         mState.dynamic_cursors_enabled = cursors;
         mState.transparent_hud         = IsSelfDecorated();
