@@ -1064,7 +1064,57 @@ ImgWindow::SetWindowResizingLimits (int minW, int minH, int maxW, int maxH)
     minHeight = minH;
     maxWidth  = maxW;
     maxHeight = maxH;
+    if (!mWindowID) {
+        return;
+    }
+
+    // XPLMSetWindowResizingLimits() immediately clamps the live window geometry in
+    // X-Plane's Y-up coordinate space by growing `top = bottom + minH` (bottom-anchored),
+    // which shoves TopLeft-anchored windows upward above the cursor whenever minH grows
+    // (e.g. dynamic zoom-scaled min limits right before ScaleWindowGeometry()).
+    // Snapshot pre-call 2D in-sim geometry and re-apply any clamp through mWindowAnchor.
+    const bool preserveAnchor = IsInsideSim() && !mCanvasExpanded && (mDockState == WindowDockState::Floating);
+    int curL = 0, curT = 0, curR = 0, curB = 0;
+    if (preserveAnchor) {
+        GetWindowGeometry(curL, curT, curR, curB);
+    }
+
     XPLMSetWindowResizingLimits(mWindowID, minW, minH, maxW, maxH);
+
+    if (preserveAnchor && curR > curL && curT > curB) {
+        const int curW = curR - curL;
+        const int curH = curT - curB;
+        const int effMinW = (minW > 0) ? minW : 1;
+        const int effMinH = (minH > 0) ? minH : 1;
+        const int effMaxW = (maxW >= effMinW) ? maxW : effMinW;
+        const int effMaxH = (maxH >= effMinH) ? maxH : effMinH;
+        const int clampedW = ImClamp(curW, effMinW, effMaxW);
+        const int clampedH = ImClamp(curH, effMinH, effMaxH);
+
+        int afterL = curL, afterT = curT, afterR = curR, afterB = curB;
+        GetWindowGeometry(afterL, afterT, afterR, afterB);
+        if (clampedW != curW || clampedH != curH ||
+            afterL != curL || afterT != curT || afterR != curR || afterB != curB)
+        {
+            const WindowAnchor a{ImClamp(mWindowAnchor.x, 0.0f, 1.0f),
+                                 ImClamp(mWindowAnchor.y, 0.0f, 1.0f)};
+            const int px = curL + static_cast<int>(std::round(static_cast<float>(curW) * a.x));
+            const int py = curT - static_cast<int>(std::round(static_cast<float>(curH) * a.y));
+            int newL = px - static_cast<int>(std::round(static_cast<float>(clampedW) * a.x));
+            int newT = py + static_cast<int>(std::round(static_cast<float>(clampedH) * a.y));
+            int newR = newL + clampedW;
+            int newB = newT - clampedH;
+            ClampGeometryToScreen(newL, newT, newR, newB, effMinW, effMinH, effMaxW, effMaxH, GetEffectiveTopMargin());
+            SetWindowGeometry(newL, newT, newR, newB);
+            mLeft                  = newL;
+            mTop                   = newT;
+            mRight                 = newR;
+            mBottom                = newB;
+            mLastAppliedW          = newR - newL;
+            mLastAppliedH          = newT - newB;
+            mSettleFramesRemaining = 2;
+        }
+    }
 }
 
 void
