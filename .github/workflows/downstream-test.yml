@@ -63,4 +63,4 @@ jobs:
 
       # 5. Build the complete plugin binary across all 3 platforms
       - name: Build plugin binary
-        run: cmake --build imgui4xp/build --config ${{ env.BUILD_TYPE }} --parallel --verbose
+        run: cmake --build imgui4xp/build --config ${{ env.BUILD_TYPE }} --parallel 4 --verbose

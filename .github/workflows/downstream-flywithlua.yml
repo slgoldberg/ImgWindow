@@ -69,4 +69,4 @@ jobs:
       # 6. Build FlyWithLua
       - name: Compile FlyWithLua
         run: |
-          cmake --build FlyWithLua/build --config ${{ env.BUILD_TYPE }} --parallel
+          cmake --build FlyWithLua/build --config ${{ env.BUILD_TYPE }} --parallel 4

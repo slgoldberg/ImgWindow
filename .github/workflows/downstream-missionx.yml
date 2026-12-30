@@ -77,4 +77,4 @@ jobs:
 
       # 6. Compile Mission-X
       - name: Build Mission-X
-        run: cmake --build mx-source-build/build --config ${{ env.BUILD_TYPE }} --parallel
+        run: cmake --build mx-source-build/build --config ${{ env.BUILD_TYPE }} --parallel 4
