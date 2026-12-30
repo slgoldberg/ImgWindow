@@ -684,14 +684,20 @@ public:
      *  and in-sim right-drag-anywhere window movement). */
     bool CanMove() const { return bCanMove; }
 
-    /** Sets the minimum pointer travel (in XPLM boxels) before a press inside a
-     *  drag area (or right-drag) transitions into an active window move-drag.
+    /** Sets the minimum pointer travel (in XPLM boxels) before a left-button press
+     *  inside a drag area transitions into an active window move-drag.
      *  Default is 0 (immediate drag). Set to e.g. 5 on click-or-drag surfaces like
-     *  ImgToastWindow / ImgTickerWindow so crisp clicks (<= 5px) reach ImGui widgets
-     *  normally while drags (> 5px) move the window with ResizeAll cursor and cancel
-     *  the pending click cleanly on release. */
+     *  ImgToastWindow / ImgTickerWindow so crisp left-clicks (<= 5px) reach ImGui
+     *  widgets normally while left-drags (> 5px) move the window with ResizeAll cursor
+     *  and cancel the pending click cleanly on release. Right-drag is always immediate
+     *  (any nonzero boxel motion starts a move-drag and sets DidRightButtonDrag()). */
     void SetMoveDragThreshold(int px) { mMoveDragThreshold = (px >= 0) ? px : 0; }
     int  GetMoveDragThreshold() const { return mMoveDragThreshold; }
+
+    /** Returns true if the most recent right-button press moved at all (>= 1 boxel),
+     *  so right-drag releases are never misinterpreted as right-clicks even if a
+     *  cursor callback runs between MouseUp and DrawWindowCB. */
+    bool DidRightButtonDrag() const { return mRightDragOccurred; }
     
     /** @brief Define Window drag area, ie. an area in which dragging with the mouse
      * moves the entire window.
@@ -1528,8 +1534,10 @@ private:
     bool  mPendingVrRecenter          = false;
     bool  mVrFollowOnTeleport         = false;
 
-    /** Minimum boxel travel before a drag-area press becomes an active window move-drag (0 = immediate). */
+    /** Minimum boxel travel before a left drag-area press becomes an active window move-drag (0 = immediate). */
     int   mMoveDragThreshold          = 0;
+    /** Latched true whenever the active/last right-button press moved >= 1 boxel (cleared on next right-button press). */
+    bool  mRightDragOccurred          = false;
 
 #ifdef IMGUI_V190_REFACTOR
 private:

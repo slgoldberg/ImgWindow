@@ -2848,13 +2848,18 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 // shall we drag the entire window?
                 if (dragWhat.wnd)
                 {
+                    if (button == 1) {
+                        // Any nonzero motion on right-button drag is ALWAYS a drag, never a right-click.
+                        mRightDragOccurred = true;
+                    }
                     if (!mMoveDragActive) {
-                        if (mMoveDragThreshold > 0 &&
+                        // Threshold applies strictly to left-button click-vs-drag; right-drag is immediate.
+                        if (button == 0 && mMoveDragThreshold > 0 &&
                             std::abs(dx) <= mMoveDragThreshold &&
                             std::abs(dy) <= mMoveDragThreshold)
                         {
                             // Below click-vs-drag threshold: keep lastMouseDragX/Y anchored
-                            // at the press origin and let crisp clicks reach ImGui normally.
+                            // at the press origin and let crisp left-clicks reach ImGui normally.
                             break;
                         }
                         if (mDockState == WindowDockState::PeekExpanded) {
@@ -2953,6 +2958,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             }
 
             bHasMouseFocus = true;
+            if (button == 1) {
+                mRightDragOccurred = false;
+            }
 
             // Abort any previously stranded move drag before starting a new gesture
             FinishActiveMoveDrag(false);
@@ -3029,6 +3037,13 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
 
         case xplm_MouseUp:
         {
+            if (button == 1 && lastMouseDragX >= 0 && lastMouseDragY >= 0 &&
+                (x != lastMouseDragX || y != lastMouseDragY))
+            {
+                // Catch rapid 1-frame right-button flicks where MouseUp moved >= 1 boxel
+                // without an intervening MouseDrag callback.
+                mRightDragOccurred = true;
+            }
             const bool wasResize  = (button == 0 && dragWhat.isResize());
             const bool finishMove = dragWhat.wnd && mMoveDragActive;
             if (button >= 0 && button < 2) {

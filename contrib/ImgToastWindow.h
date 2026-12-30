@@ -603,13 +603,15 @@ protected:
             }
         }
 
-        // Crisp 2D right-click (<= 5px; right-drag > 5px moves window & suppresses release)
-        // toggles the inline Quick-Config strip. Right-click NEVER fires left-click actions.
-        if (mAllowUserQuickConfig && !IsInVR() && !IsWindowMoving() &&
+        // Crisp stationary 2D right-click (0px travel; any right-drag >= 1px is ALWAYS a move)
+        // opens the inline Quick-Config strip (open-only so nudging/right-clicking never
+        // accidentally un-locks and drops an active alert; close via [Done], [Gear], or Esc).
+        if (mAllowUserQuickConfig && !mQuickConfigOpen && !IsInVR() && !IsWindowMoving() &&
+            !DidRightButtonDrag() &&
             ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
             ImGui::IsMouseReleased(ImGuiMouseButton_Right))
         {
-            SetQuickConfigOpen(!mQuickConfigOpen);
+            SetQuickConfigOpen(true);
         }
 
         ImGui::ToastConfig renderCfg = mConfig;
@@ -629,18 +631,33 @@ protected:
         renderCfg.config_open        = mQuickConfigOpen;
 #endif
 
-        // Place Quick-Config strip on the ANCHORED edge (below bottom-anchored cards,
-        // above top-anchored cards) so zooming the card never moves the strip out from
-        // under the user's cursor.
-        const bool anchoredBottom = mHasUserPlaced2D ? (mUserPlacedAnchorYFrac >= 0.5f) : (mScreenAnchor.y >= 0.5f);
-        const bool stripOnTop     = mQuickConfigOpen && !anchoredBottom;
+        // Place Quick-Config strip flush against the ANCHORED edge (below bottom-anchored cards,
+        // above top-anchored cards) with zero gap and exact edge-to-edge width matching.
+        const bool  anchoredBottom = mHasUserPlaced2D ? (mUserPlacedAnchorYFrac >= 0.5f) : (mScreenAnchor.y >= 0.5f);
+        const bool  stripOnTop     = mQuickConfigOpen && !anchoredBottom;
+        const float minStripW      = mQuickConfigOpen ? CalcQuickConfigMinWidth() : 0.0f;
+        if (mQuickConfigOpen && minStripW > 1.0f) {
+            const float effScale = (std::max)(0.25f, renderCfg.zoom_scale);
+            renderCfg.min_width  = (std::max)(renderCfg.min_width, minStripW / effScale);
+        }
+
+        const ImVec2 stackOrigin = ImGui::GetCursorScreenPos();
         ImVec2 stripSz(0.0f, 0.0f);
         if (stripOnTop) {
-            stripSz = BuildQuickConfigStrip((std::max)(mConfig.min_width * mConfig.zoom_scale, static_cast<float>(mLastWrapW) - 2.0f));
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
+            const float topTargetW = (mLastCardW > 1.0f)
+                ? (std::max)(minStripW, mLastCardW)
+                : (std::max)(minStripW, static_cast<float>(mLastWrapW) - 2.0f);
+            stripSz = BuildQuickConfigStrip(topTargetW);
+            ImGui::SetCursorScreenPos(ImVec2(stackOrigin.x, stackOrigin.y + stripSz.y));
         }
 
         const ImVec2 measured = mgr.Render(renderCfg, evalNow, nullptr);
+        if (measured.x > 1.0f) {
+            mLastCardW = measured.x;
+        } else if (stripOnTop) {
+            // Submit a zero-size item after SetCursorScreenPos so ImGui v1.92 never warns.
+            ImGui::Dummy(ImVec2(0.0f, 0.0f));
+        }
 
 #if defined(IMGEE_TOAST_CONFIG_BUTTON_DEFINED)
         if (mAllowUserQuickConfig && mgr.WasConfigClicked()) {
@@ -648,28 +665,30 @@ protected:
         }
 #endif
 
-        if (mQuickConfigOpen && !stripOnTop) {
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            stripSz = BuildQuickConfigStrip((std::max)(mConfig.min_width, measured.x));
-        }
-
-        ImVec2 totalMeasured = measured;
-        if (mQuickConfigOpen && stripSz.x > 1.0f && stripSz.y > 1.0f) {
-            totalMeasured.x = (std::max)(measured.x, stripSz.x);
-            totalMeasured.y = measured.y + 4.0f + stripSz.y;
-        }
-        if (totalMeasured.x > 1.0f && totalMeasured.y > 1.0f) {
-            ShrinkWrapToMeasured(totalMeasured);
-        }
-
         // If Dismiss/Consume or TTL expiry cleared the final toast during Render(),
-        // hide cleanly on 2D immediately so no empty frame lingers.
+        // hide immediately BEFORE drawing any bottom strip or shrink-wrapping so no
+        // 1-frame geometry jump / sweep-off ever occurs on close.
         if (!mgr.HasActive(evalNow)) {
             mQuickConfigOpen = false;
             if (!IsInVR() || !mVrPersistentIdle) {
                 ClearWindowDragArea();
                 SetVisible(false);
             }
+            return;
+        }
+
+        if (mQuickConfigOpen && !stripOnTop) {
+            ImGui::SetCursorScreenPos(ImVec2(stackOrigin.x, stackOrigin.y + measured.y));
+            stripSz = BuildQuickConfigStrip((std::max)(minStripW, measured.x));
+        }
+
+        ImVec2 totalMeasured = measured;
+        if (mQuickConfigOpen && stripSz.x > 1.0f && stripSz.y > 1.0f) {
+            totalMeasured.x = (std::max)(measured.x, stripSz.x);
+            totalMeasured.y = measured.y + stripSz.y;
+        }
+        if (totalMeasured.x > 1.0f && totalMeasured.y > 1.0f) {
+            ShrinkWrapToMeasured(totalMeasured);
         }
     }
 
@@ -904,6 +923,32 @@ private:
 #endif
     }
 
+    float CalcQuickConfigMinWidth() const {
+        ImFont* regFont = nullptr;
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        regFont = ImGui::GetFont(ImGui::ImFontRole::Regular);
+        if (regFont) {
+            ImGui::ImGeeCompat::PushFont(regFont);
+        }
+#endif
+        const float padX = 7.0f;
+        const float fpx  = 10.0f; // FramePadding.x = 5.0f * 2
+        const bool showResetPos = !IsInVR() && !IsPoppedOut();
+        const float contentW = ImGui::CalcTextSize("Size").x + 4.0f
+                             + (ImGui::CalcTextSize("-").x + fpx) + 3.0f
+                             + (ImGui::CalcTextSize("200%").x + fpx) + 3.0f
+                             + (ImGui::CalcTextSize("+").x + fpx)
+                             + (showResetPos ? (7.0f + ImGui::CalcTextSize("Reset Pos").x + fpx) : 0.0f)
+                             + 5.0f + (ImGui::CalcTextSize("Dismiss All").x + fpx)
+                             + 5.0f + (ImGui::CalcTextSize("Done").x + fpx);
+#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
+        if (regFont) {
+            ImGui::PopFont();
+        }
+#endif
+        return std::ceil(contentW + padX * 2.0f + 4.0f);
+    }
+
     ImVec2 BuildQuickConfigStrip(float targetW) {
         ImFont* regFont = nullptr;
 #if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
@@ -912,27 +957,20 @@ private:
             ImGui::ImGeeCompat::PushFont(regFont);
         }
 #endif
-        const float padX = 8.0f;
-        const float padY = 5.0f;
-        const float fpx  = ImGui::GetStyle().FramePadding.x * 2.0f;
+        const float padX = 7.0f;
+        const float padY = 4.0f;
         const bool showResetPos = !IsInVR() && !IsPoppedOut();
-        float contentW = ImGui::CalcTextSize("Size").x + 4.0f
-                       + (ImGui::CalcTextSize("-").x + fpx) + 3.0f
-                       + (ImGui::CalcTextSize("200%").x + fpx) + 3.0f
-                       + (ImGui::CalcTextSize("+").x + fpx)
-                       + (showResetPos ? (8.0f + ImGui::CalcTextSize("Reset Pos").x + fpx) : 0.0f)
-                       + 6.0f + (ImGui::CalcTextSize("Dismiss All").x + fpx)
-                       + 6.0f + (ImGui::CalcTextSize("Done").x + fpx);
-        const float minStripW = std::ceil(contentW + padX * 2.0f + 6.0f);
+        const float minStripW = CalcQuickConfigMinWidth();
         const float stripW    = (std::max)(targetW, minStripW);
-        const float stripH    = std::ceil(ImGui::GetFrameHeight() + padY * 2.0f + 2.0f);
+        const float stripH    = std::ceil(ImGui::GetTextLineHeight() + 4.0f + padY * 2.0f + 2.0f);
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.14f, 0.20f, 0.96f));
         ImGui::PushStyleColor(ImGuiCol_Border,  ImVec4(0.35f, 0.65f, 0.98f, 0.92f));
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 5.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(padX, padY));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f, 4.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(5.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(5.0f, 0.0f));
 
 #if defined(IMGUI_VERSION_NUM) && (IMGUI_VERSION_NUM >= 19140)
         ImGui::BeginChild("##img_toast_qcfg", ImVec2(stripW, stripH), ImGuiChildFlags_Borders,
@@ -950,7 +988,7 @@ private:
         DrawCompactZoomStepper("tq");
 
         if (showResetPos) {
-            ImGui::SameLine(0.0f, 8.0f);
+            ImGui::SameLine(0.0f, 7.0f);
             if (ImGui::SmallButton("Reset Pos##tq_rpos")) {
                 ResetToScreenAnchor();
                 MarkUserStateDirty();
@@ -960,13 +998,13 @@ private:
 #endif
         }
 
-        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SameLine(0.0f, 5.0f);
         bool wantDismissAll = ImGui::SmallButton("Dismiss All##tq_dall");
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
 #endif
 
-        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SameLine(0.0f, 5.0f);
         bool wantDone = ImGui::SmallButton("Done##tq_done");
 #if defined(IMGEE_DYNAMIC_CURSORS_DEFINED)
         if (ImGui::IsItemHovered()) ImGui::Detail::SetActiveMouseCursor(ImGuiMouseCursor_Hand);
@@ -974,7 +1012,7 @@ private:
 
         const ImVec2 actualSz = ImGui::GetWindowSize();
         ImGui::EndChild();
-        ImGui::PopStyleVar(4);
+        ImGui::PopStyleVar(5);
         ImGui::PopStyleColor(2);
 #if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
         if (regFont) {
@@ -1052,6 +1090,7 @@ private:
     bool                 mPlacementPreview   = false;
     int                  mLastWrapW          = 0;
     int                  mLastWrapH          = 0;
+    float                mLastCardW          = 0.0f;
     std::string          mPreviewTitle;
     std::string          mPreviewBody;
     std::function<void(int, int)> mOnPositionChanged;
