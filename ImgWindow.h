@@ -401,12 +401,40 @@ public:
         If VR, then left=bottom=0 and right=width and top=height */
     void GetCurrentWindowGeometry (int& left, int& top, int& right, int& bottom) const;
     
-    /** Set resize limits. If set this way then the window object knows. */
+    /** Set resize limits. If set this way then the window object knows.
+     *  For 2D in-sim floating windows, minW/minH are automatically capped to the active
+     *  monitor's usable work area (minus menu-bar margin) so dynamic high-zoom floors
+     *  never override screen-fit morphing or push the window off-screen. */
     void SetWindowResizingLimits (int minW, int minH, int maxW, int maxH);
 
     /** Gets the current resize limits tracked by ImgWindow. */
     void GetWindowResizingLimits (int& minW, int& minH, int& maxW, int& maxH) const {
         minW = minWidth; minH = minHeight; maxW = maxWidth; maxH = maxHeight;
+    }
+
+#define IMGWINDOW_BASELINE_MIN_CONTENT_SIZE_DEFINED 1
+    /** Sets an optional 1.0x minimum content footprint (excluding unscaled chrome)
+     *  plus optional max limits. Whenever zoom or unscaled chrome changes -- including
+     *  ScaleWindowGeometry(), ResizeToScale(), SetUnscaledChrome(), ImportWindowState(),
+     *  and ImgWindowChrome Ctrl/Cmd+Wheel steps -- ImgWindow automatically updates
+     *  XPLM resizing limits BEFORE applying geometry changes (and caps the effective
+     *  2D floor to the active monitor's usable work area).
+     *  Pass (0, 0) or call ClearBaselineMinContentSize() to disable automatic scaling. */
+    void SetBaselineMinContentSize (int min_content_w, int min_content_h,
+                                    int max_w = INT_MAX, int max_h = INT_MAX);
+
+    /** Disables automatic zoom-scaled resizing limits set via SetBaselineMinContentSize(). */
+    void ClearBaselineMinContentSize ();
+
+    /** Returns true when automatic zoom-scaled minimum content limits are active. */
+    bool HasBaselineMinContentSize () const {
+        return (mBaselineMinContentW > 0 || mBaselineMinContentH > 0);
+    }
+
+    /** Gets the configured 1.0x baseline minimum content dimensions (0 = unset). */
+    void GetBaselineMinContentSize (int& min_content_w, int& min_content_h) const {
+        min_content_w = mBaselineMinContentW;
+        min_content_h = mBaselineMinContentH;
     }
 
     /** Returns true if this window's decoration supports user border resizing
@@ -1355,6 +1383,12 @@ private:
     int maxWidth    = INT_MAX;
     int maxHeight   = INT_MAX;
 
+    /** Optional 1.0x baseline minimum content footprint (excluding chrome) auto-scaled on zoom/chrome changes */
+    int mBaselineMinContentW = 0;
+    int mBaselineMinContentH = 0;
+    int mBaselineMaxWidth    = INT_MAX;
+    int mBaselineMaxHeight   = INT_MAX;
+
     /** 1.0x baseline reference dimensions (total window incl. chrome) */
     int mBaselineWidth  = 0;
     int mBaselineHeight = 0;
@@ -1368,13 +1402,19 @@ private:
 
     /** Two-baseline 1.0x content model (excluding mChromeWidth / mChromeHeight):
      *  - mOriginalContentW/H: authoritative baseline (target for [Fit]).
-     *  - mLogicalContentW/H: user logical baseline (updated ONLY by manual drag-resizes). */
-    int   mOriginalContentW         = 0;
-    int   mOriginalContentH         = 0;
-    int   mLogicalContentW          = 0;
-    int   mLogicalContentH          = 0;
-    bool  mHasLockedContentBaseline = false;
-    float mCurrentZoomScale         = 1.0f;
+     *  - mLogicalContentW/H: user logical baseline (updated ONLY by manual drag-resizes).
+     *  Separated lock flags ensure constructor Bind()/ImportWindowState() locks mLogicalContentW/H
+     *  without preventing Frame-1 SetUnscaledChrome() from subtracting initial chrome from mOriginalContentW/H. */
+    int   mOriginalContentW          = 0;
+    int   mOriginalContentH          = 0;
+    int   mLogicalContentW           = 0;
+    int   mLogicalContentH           = 0;
+    bool  mHasLockedOriginalBaseline = false;
+    bool  mHasLockedLogicalSize      = false;
+    float mCurrentZoomScale          = 1.0f;
+
+    /** Recomputes and applies zoom-scaled XPLM resizing limits when mBaselineMinContentW/H is active */
+    void ApplyZoomScaledResizingLimits (float scale);
 
     /** Last programmatically applied dimensions & mode-transition hygiene */
     enum class WindowMode { InSim, PoppedOut, VR };

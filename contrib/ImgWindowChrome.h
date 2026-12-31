@@ -159,8 +159,13 @@ inline void ApplyActions(
     ImGui::WindowChromeState& state,
     const ImGui::WindowChromeActions& act,
     bool autoApplyTheme = true,
-    bool autoHandleClose = false)
+    bool autoHandleClose = false,
+    bool* outModifierZoomChanged = nullptr)
 {
+    if (outModifierZoomChanged) {
+        *outModifierZoomChanged = false;
+    }
+
     // 1. In-sim 2D drag area (VR Chrome Invariant: always ClearWindowDragArea in VR/Pop-Out)
     if (!host.is_in_vr && !host.is_popped_out && host.is_self_decorated &&
         act.drag_rect_max.x > act.drag_rect_min.x &&
@@ -183,23 +188,26 @@ inline void ApplyActions(
         }
     }
 
-    // 3. MinWidthLock policy: ensure XPLM minimum width honors live CalcChromeMinWidth()
-    if (cfg.tier == ImGui::WindowChromeTier::Panel &&
-        cfg.width_policy == ImGui::WindowChromeWidthPolicy::MinWidthLock &&
-        host.is_resizable)
-    {
-        const float minWChrome = ImGui::CalcChromeMinWidth(cfg, &host);
-        if (minWChrome > 0.0f) {
-            int curMinW = 0, curMinH = 0, curMaxW = 0, curMaxH = 0;
-            win.GetWindowResizingLimits(curMinW, curMinH, curMaxW, curMaxH);
-            const float padX = ImGui::GetStyle().WindowPadding.x * 2.0f;
-            const int reqMinW = static_cast<int>(std::ceil(minWChrome + padX));
-            const int clampedReq = (curMaxW > 0 && reqMinW > curMaxW) ? curMaxW : reqMinW;
-            if (clampedReq > curMinW) {
-                win.SetWindowResizingLimits(clampedReq, curMinH, curMaxW, curMaxH);
+    // 3. MinWidthLock policy helper: ensure XPLM minimum width honors live CalcChromeMinWidth()
+    auto enforceMinWidthLock = [&]() {
+        if (cfg.tier == ImGui::WindowChromeTier::Panel &&
+            cfg.width_policy == ImGui::WindowChromeWidthPolicy::MinWidthLock &&
+            host.is_resizable)
+        {
+            const float minWChrome = ImGui::CalcChromeMinWidth(cfg, &host);
+            if (minWChrome > 0.0f) {
+                int curMinW = 0, curMinH = 0, curMaxW = 0, curMaxH = 0;
+                win.GetWindowResizingLimits(curMinW, curMinH, curMaxW, curMaxH);
+                const float padX = ImGui::GetStyle().WindowPadding.x * 2.0f;
+                const int reqMinW = static_cast<int>(std::ceil(minWChrome + padX));
+                const int clampedReq = (curMaxW > 0 && reqMinW > curMaxW) ? curMaxW : reqMinW;
+                if (clampedReq > curMinW) {
+                    win.SetWindowResizingLimits(clampedReq, curMinH, curMaxW, curMaxH);
+                }
             }
         }
-    }
+    };
+    enforceMinWidthLock();
 
     // 4. Deferred theme swap strictly outside any PushStyleColor scope
     if (autoApplyTheme && act.theme_changed) {
@@ -217,6 +225,7 @@ inline void ApplyActions(
     }
     if (act.zoom_committed && host.scale_on_zoom) {
         win.ScaleWindowGeometry(act.from_zoom, act.to_zoom);
+        enforceMinWidthLock();
     }
 
     // 7. 1-click [Fit] / Undo aspect restore
@@ -276,6 +285,10 @@ inline void ApplyActions(
                     win.SetCurrentZoomScale(state.GetZoom());
                     if (host.scale_on_zoom) {
                         win.ScaleWindowGeometry(oldZoom, state.GetZoom());
+                        enforceMinWidthLock();
+                    }
+                    if (outModifierZoomChanged) {
+                        *outModifierZoomChanged = true;
                     }
                     win.MarkUserStateDirty();
                 }

@@ -1060,6 +1060,30 @@ ImgWindow::GetCurrentWindowGeometry (int& left, int& top, int& right, int& botto
 void
 ImgWindow::SetWindowResizingLimits (int minW, int minH, int maxW, int maxH)
 {
+    const bool preserveAnchor = mWindowID && IsInsideSim() && !mCanvasExpanded && (mDockState == WindowDockState::Floating);
+    int curL = 0, curT = 0, curR = 0, curB = 0;
+    if (preserveAnchor) {
+        GetWindowGeometry(curL, curT, curR, curB);
+
+        // Cap dynamic 2D in-sim min-size floors to the active monitor's usable work area
+        // so high-zoom resizing limits never override ComputeScaledWindowSize() screen-fit
+        // morphing or push a 2D window off-screen.
+        int sL = 0, sT = 0, sR = 0, sB = 0;
+        bool isMain = true;
+        FindTargetGlobalMonitor(curL, curT, curR, curB, sL, sT, sR, sB, isMain);
+        const int topMargin = isMain ? GetEffectiveTopMargin() : 0;
+        const int availW = sR - sL;
+        const int availH = (sT - topMargin) - sB;
+        if (availW >= 100 && minW > availW) {
+            minW = availW;
+        }
+        if (availH >= 100 && minH > availH) {
+            minH = availH;
+        }
+        if (maxW < minW) maxW = minW;
+        if (maxH < minH) maxH = minH;
+    }
+
     minWidth  = minW;
     minHeight = minH;
     maxWidth  = maxW;
@@ -1072,13 +1096,7 @@ ImgWindow::SetWindowResizingLimits (int minW, int minH, int maxW, int maxH)
     // X-Plane's Y-up coordinate space by growing `top = bottom + minH` (bottom-anchored),
     // which shoves TopLeft-anchored windows upward above the cursor whenever minH grows
     // (e.g. dynamic zoom-scaled min limits right before ScaleWindowGeometry()).
-    // Snapshot pre-call 2D in-sim geometry and re-apply any clamp through mWindowAnchor.
-    const bool preserveAnchor = IsInsideSim() && !mCanvasExpanded && (mDockState == WindowDockState::Floating);
-    int curL = 0, curT = 0, curR = 0, curB = 0;
-    if (preserveAnchor) {
-        GetWindowGeometry(curL, curT, curR, curB);
-    }
-
+    // Re-apply any clamp through mWindowAnchor using the pre-call snapshot above.
     XPLMSetWindowResizingLimits(mWindowID, minW, minH, maxW, maxH);
 
     if (preserveAnchor && curR > curL && curT > curB) {
@@ -1115,6 +1133,46 @@ ImgWindow::SetWindowResizingLimits (int minW, int minH, int maxW, int maxH)
             mSettleFramesRemaining = 2;
         }
     }
+}
+
+void
+ImgWindow::SetBaselineMinContentSize (int min_content_w, int min_content_h,
+                                      int max_w, int max_h)
+{
+    mBaselineMinContentW = (min_content_w > 0) ? min_content_w : 0;
+    mBaselineMinContentH = (min_content_h > 0) ? min_content_h : 0;
+    mBaselineMaxWidth    = (max_w > 0) ? max_w : INT_MAX;
+    mBaselineMaxHeight   = (max_h > 0) ? max_h : INT_MAX;
+    if (HasBaselineMinContentSize()) {
+        ApplyZoomScaledResizingLimits(mCurrentZoomScale);
+    }
+}
+
+void
+ImgWindow::ClearBaselineMinContentSize ()
+{
+    mBaselineMinContentW = 0;
+    mBaselineMinContentH = 0;
+    mBaselineMaxWidth    = INT_MAX;
+    mBaselineMaxHeight   = INT_MAX;
+}
+
+void
+ImgWindow::ApplyZoomScaledResizingLimits (float scale)
+{
+    if (!HasBaselineMinContentSize()) {
+        return;
+    }
+    const float z = (scale > 0.001f) ? scale : 1.0f;
+    const int effMinW = (mBaselineMinContentW > 0)
+        ? (mChromeWidth + (std::max)(1, static_cast<int>(std::round(static_cast<float>(mBaselineMinContentW) * z))))
+        : minWidth;
+    const int effMinH = (mBaselineMinContentH > 0)
+        ? (mChromeHeight + (std::max)(1, static_cast<int>(std::round(static_cast<float>(mBaselineMinContentH) * z))))
+        : minHeight;
+    const int effMaxW = (mBaselineMaxWidth  >= effMinW) ? mBaselineMaxWidth  : effMinW;
+    const int effMaxH = (mBaselineMaxHeight >= effMinH) ? mBaselineMaxHeight : effMinH;
+    SetWindowResizingLimits(effMinW, effMinH, effMaxW, effMaxH);
 }
 
 void
@@ -1319,7 +1377,12 @@ ImgWindow::SetBaselineWindowSize (int width, int height)
         mOriginalContentH = (std::max)(1, height - mChromeHeight);
         mLogicalContentW  = mOriginalContentW;
         mLogicalContentH  = mOriginalContentH;
-        mHasLockedContentBaseline = true;
+        // If chrome has already been configured, lock immediately; otherwise allow the
+        // first non-zero SetUnscaledChrome() (e.g. Frame-1 WindowChrome) to subtract
+        // initial chrome cleanly without forcing strict ctor call order.
+        const bool hasChrome = (mChromeWidth > 0 || mChromeHeight > 0);
+        mHasLockedOriginalBaseline = hasChrome;
+        mHasLockedLogicalSize      = hasChrome;
     }
     ClearFitUndo();
 }
@@ -1333,7 +1396,8 @@ ImgWindow::SetBaselineContentSize (int content_width, int content_height)
     mLogicalContentH  = mOriginalContentH;
     mBaselineWidth    = mOriginalContentW + mChromeWidth;
     mBaselineHeight   = mOriginalContentH + mChromeHeight;
-    mHasLockedContentBaseline = true;
+    mHasLockedOriginalBaseline = true;
+    mHasLockedLogicalSize      = true;
     ClearFitUndo();
 }
 
@@ -1359,15 +1423,25 @@ ImgWindow::SetUnscaledChrome (int fixed_width, int fixed_height)
 {
     mChromeWidth  = (fixed_width > 0) ? fixed_width : 0;
     mChromeHeight = (fixed_height > 0) ? fixed_height : 0;
-    // Before the content baseline locks (e.g. during subclass constructor setup),
-    // subtract initial chrome from construction dimensions to derive 1.0x content size.
+    // Before the original content baseline locks (e.g. constructor setup OR Frame-1
+    // WindowChrome after constructor prefs.Bind()), subtract initial chrome from
+    // construction dimensions to derive the authoritative 1.0x [Fit] target.
     // Once locked, dynamic chrome changes (e.g. collapsing/expanding Row 2) NEVER
     // mutate mOriginalContentW/H or mLogicalContentW/H.
-    if (!mHasLockedContentBaseline && mBaselineWidth > 0 && mBaselineHeight > 0) {
+    if (!mHasLockedOriginalBaseline && mBaselineWidth > 0 && mBaselineHeight > 0) {
         mOriginalContentW = (std::max)(1, mBaselineWidth  - mChromeWidth);
         mOriginalContentH = (std::max)(1, mBaselineHeight - mChromeHeight);
-        mLogicalContentW  = mOriginalContentW;
-        mLogicalContentH  = mOriginalContentH;
+        if (!mHasLockedLogicalSize) {
+            mLogicalContentW = mOriginalContentW;
+            mLogicalContentH = mOriginalContentH;
+        }
+        if (mChromeWidth > 0 || mChromeHeight > 0) {
+            mHasLockedOriginalBaseline = true;
+            mHasLockedLogicalSize      = true;
+        }
+    }
+    if (HasBaselineMinContentSize()) {
+        ApplyZoomScaledResizingLimits(mCurrentZoomScale);
     }
 }
 
@@ -1602,8 +1676,25 @@ ImgWindow::ResizeAnchored (int new_w, int new_h,
     if (cur_w <= 0 || cur_h <= 0)
         return false;
 
-    const int clamped_w = ImClamp(new_w, minWidth, maxWidth);
-    const int clamped_h = ImClamp(new_h, minHeight, maxHeight);
+    int effMinW = minWidth;
+    int effMinH = minHeight;
+    int effMaxW = maxWidth;
+    int effMaxH = maxHeight;
+    {
+        int sL = 0, sT = 0, sR = 0, sB = 0;
+        bool isMain = true;
+        FindTargetGlobalMonitor(l, t, r, b, sL, sT, sR, sB, isMain);
+        const int monTopMargin = isMain ? (avoidMenuBarConflict ? GetEffectiveTopMargin() : 0) : 0;
+        const int availW = sR - sL;
+        const int availH = (sT - monTopMargin) - sB;
+        if (availW >= 100 && effMinW > availW) effMinW = availW;
+        if (availH >= 100 && effMinH > availH) effMinH = availH;
+        if (effMaxW < effMinW) effMaxW = effMinW;
+        if (effMaxH < effMinH) effMaxH = effMinH;
+    }
+
+    const int clamped_w = ImClamp(new_w, effMinW, effMaxW);
+    const int clamped_h = ImClamp(new_h, effMinH, effMaxH);
     const WindowAnchor a = ClampAnchorNormalized(anchorOverride ? *anchorOverride : mWindowAnchor);
 
     // In-Sim 2D boxels: +X right, +Y UP (t > b)
@@ -1615,7 +1706,7 @@ ImgWindow::ResizeAnchored (int new_w, int new_h,
     int new_b = new_t - clamped_h;
 
     const int top_margin = avoidMenuBarConflict ? GetEffectiveTopMargin() : 0;
-    ClampGeometryToScreen(new_l, new_t, new_r, new_b, minWidth, minHeight, maxWidth, maxHeight, top_margin);
+    ClampGeometryToScreen(new_l, new_t, new_r, new_b, effMinW, effMinH, effMaxW, effMaxH, top_margin);
 
     SetWindowGeometry(new_l, new_t, new_r, new_b);
     mLeft                  = new_l;
@@ -1740,16 +1831,24 @@ ImgWindow::ScaleWindowGeometry (float from_scale, float to_scale,
             mOriginalContentH = mLogicalContentH;
         }
     }
-    mHasLockedContentBaseline = true;
+    mHasLockedOriginalBaseline = true;
+    mHasLockedLogicalSize      = true;
 
     const float ratio = to_scale / from_scale;
     if (std::abs(ratio - 1.0f) < 0.0001f) {
         mCurrentZoomScale = to_scale;
+        if (HasBaselineMinContentSize()) {
+            ApplyZoomScaledResizingLimits(to_scale);
+        }
         return true;
     }
 
     mCurrentZoomScale = to_scale;
     ClearFitUndo();
+
+    if (HasBaselineMinContentSize()) {
+        ApplyZoomScaledResizingLimits(to_scale);
+    }
 
     int target_w = 0, target_h = 0;
     if (!ComputeScaledWindowSize(mLogicalContentW, mLogicalContentH, to_scale, avoidMenuBarConflict, target_w, target_h))
@@ -1768,9 +1867,14 @@ ImgWindow::ResizeToScale (float target_scale, float baseline_scale,
 
     const float effective_scale = target_scale / baseline_scale;
     if (mLogicalContentW > 0 && mLogicalContentH > 0) {
-        mHasLockedContentBaseline = true;
+        mHasLockedOriginalBaseline = true;
+        mHasLockedLogicalSize      = true;
         mCurrentZoomScale = effective_scale;
         ClearFitUndo();
+
+        if (HasBaselineMinContentSize()) {
+            ApplyZoomScaledResizingLimits(effective_scale);
+        }
 
         int target_w = 0, target_h = 0;
         if (!ComputeScaledWindowSize(mLogicalContentW, mLogicalContentH, effective_scale, avoidMenuBarConflict, target_w, target_h))
@@ -1855,7 +1959,8 @@ ImgWindow::FitToBaselineOrUndo (bool avoidMenuBarConflict,
         GetWindowGeometry(mFitUndoL, mFitUndoT, mFitUndoR, mFitUndoB);
     }
 
-    mHasLockedContentBaseline = true;
+    mHasLockedOriginalBaseline = true;
+    mHasLockedLogicalSize      = true;
     mLogicalContentW = mOriginalContentW;
     mLogicalContentH = mOriginalContentH;
 
@@ -1905,8 +2010,6 @@ ImgWindow::TrackGeometryAndModeTransitions ()
 {
     if (!mWindowID) return;
 
-    mHasLockedContentBaseline = true;
-
     const WindowMode curMode = GetWindowModeInternal();
     if (mCanvasExpanded) {
         if (curMode != WindowMode::InSim) {
@@ -1918,11 +2021,17 @@ ImgWindow::TrackGeometryAndModeTransitions ()
         }
     }
     if (!mHasLastObservedMode) {
+        // Defer locking mHasLockedOriginalBaseline until Frame 2+ so Frame 1's buildInterface()
+        // (e.g. ImgWindowChrome::ApplyActions() -> SetUnscaledChrome()) can still subtract
+        // initial unscaled chrome from construction dimensions before the baseline freezes.
         mHasLastObservedMode = true;
         mLastObservedMode    = curMode;
         SyncLastAppliedGeometry(0);
         return;
     }
+
+    mHasLockedOriginalBaseline = true;
+    mHasLockedLogicalSize      = true;
 
     if (curMode != mLastObservedMode) {
         const WindowMode prevMode = mLastObservedMode;
@@ -3141,7 +3250,8 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                     const int new_h = mTop - mBottom;
                     if (new_w > 0 && new_h > 0) {
                         const float z = (mCurrentZoomScale > 0.001f) ? mCurrentZoomScale : 1.0f;
-                        mHasLockedContentBaseline = true;
+                        mHasLockedOriginalBaseline = true;
+                        mHasLockedLogicalSize      = true;
                         if (resizedW) {
                             mLogicalContentW = (std::max)(1, static_cast<int>(std::round(static_cast<float>((std::max)(1, new_w - mChromeWidth)) / z)));
                         }
@@ -4798,9 +4908,15 @@ ImgWindow::ImportWindowState(const WindowPersistenceState& state, WindowSanitize
         mCurrentZoomScale = state.zoomScale;
     }
     if (state.logicalContentW > 0 && state.logicalContentH > 0) {
-        mLogicalContentW          = state.logicalContentW;
-        mLogicalContentH          = state.logicalContentH;
-        mHasLockedContentBaseline = true;
+        mLogicalContentW      = state.logicalContentW;
+        mLogicalContentH      = state.logicalContentH;
+        // Lock ONLY mLogicalContentW/H (not mOriginalContentW/H) so a subsequent Frame-1
+        // SetUnscaledChrome() still subtracts initial chrome from mOriginalContentW/H when
+        // prefs.Bind() ran in the constructor before chrome height was known.
+        mHasLockedLogicalSize = true;
+    }
+    if (HasBaselineMinContentSize()) {
+        ApplyZoomScaledResizingLimits(mCurrentZoomScale);
     }
 
     if (state.hasGeom && state.geom.Width() > 0 && state.geom.Height() > 0) {
