@@ -47,7 +47,7 @@ namespace ImgWindowImGeeBridge {
 namespace ImgWindowImGeeBridge {
     inline bool QueryCurrentImgWindowMoving() {
         ImgWindow* w = ImgWindow::GetCurrentBuildingWindow();
-        return (w != nullptr && w->IsWindowMoving());
+        return (w != nullptr && (w->IsWindowMoving() || w->IsHostGestureSuppressingTooltips()));
     }
     struct AutoWireTooltipWindowMoving {
         AutoWireTooltipWindowMoving() {

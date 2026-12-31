@@ -214,6 +214,9 @@ public:
             mQuickConfigFrozenNow = ResolveXplmTime(-1.0);
         }
         mQuickConfigOpen = open;
+        if (mQuickConfigOpen && !IsInVR()) {
+            BringWindowToFront();
+        }
     }
     bool IsQuickConfigOpen() const { return mQuickConfigOpen; }
 
@@ -458,6 +461,9 @@ public:
                 PositionAtScreenAnchor(curW, curH);
             }
             SetVisible(true);
+            if (!IsInVR()) {
+                BringWindowToFront();
+            }
         } else {
             ClearWindowDragArea();
             SyncVisibility();
@@ -597,6 +603,10 @@ protected:
                 const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
                 const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
                 if (ctrlDown && !altDown) {
+                    NotifyHostWheelGesture(true, false);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+#endif
                     StepToastZoom((io.MouseWheel > 0.0f) ? 1 : -1);
                     io.MouseWheel = 0.0f;
                 }
@@ -847,6 +857,9 @@ private:
                 }
             }
             SetVisible(true);
+            if (!IsInVR()) {
+                BringWindowToFront();
+            }
         }
     }
 

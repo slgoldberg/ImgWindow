@@ -2962,6 +2962,13 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
     ImGui::SetCurrentContext(mImGuiContext);
     ImGuiIO& io = ImGui::GetIO();
 
+    // Refresh cached in-sim 2D bounds on MouseDown BEFORE translateToImguiSpace() so a press
+    // arriving right after ShrinkWrapToMeasured() / XPLMSetWindowGeometry() expands an edge
+    // never misses hit-testing due to stale mLeft/mTop/mRight/mBottom.
+    if (inMouse == xplm_MouseDown && mWindowID && IsInsideSim() && !IsInVR()) {
+        XPLMGetWindowGeometry(mWindowID, &mLeft, &mTop, &mRight, &mBottom);
+    }
+
     // Compute both bounded local coords (for hit tests / hover bounds) and true unclamped
     // local coords (for active widget drags that wander outside the window rectangle).
     float localPosX = -FLT_MAX, localPosY = -FLT_MAX;
@@ -2976,6 +2983,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
     switch (inMouse) {
 
         case xplm_MouseDrag:
+            // Track right-button motion unconditionally (even if dragWhat.wnd was not armed)
+            // so any nonzero right-drag or stray right-drag without prior MouseDown is NEVER
+            // misinterpreted as a right-click on release.
+            if (button == 1 && (!mRightPressActive || x != mRightPressX || y != mRightPressY)) {
+                mRightDragOccurred = true;
+            }
             if (!(button == 0 && dragWhat.isResize())) {
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
@@ -3035,6 +3048,10 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                         mMoveDragActive = true;
                         // Cancel any active ImGui widget press so releasing this drag never fires a click.
                         ImGui::ClearActiveID();
+                        // Raise 2D floating window on drag start (X-Plane does not auto-raise on right-drag).
+                        if (!IsInVR() && IsInsideSim()) {
+                            BringWindowToFront();
+                        }
                         onMoveStart();
                     }
                     mLeft   += dx;                      // move the window
@@ -3119,6 +3136,9 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
             bHasMouseFocus = true;
             if (button == 1) {
                 mRightDragOccurred = false;
+                mRightPressActive  = true;
+                mRightPressX       = x;
+                mRightPressY       = y;
             }
 
             // Abort any previously stranded move drag before starting a new gesture
@@ -3196,19 +3216,23 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
 
         case xplm_MouseUp:
         {
-            if (button == 1 && lastMouseDragX >= 0 && lastMouseDragY >= 0 &&
-                (x != lastMouseDragX || y != lastMouseDragY))
-            {
-                // Catch rapid 1-frame right-button flicks where MouseUp moved >= 1 boxel
-                // without an intervening MouseDrag callback.
-                mRightDragOccurred = true;
+            if (button == 1) {
+                if (!mRightPressActive || x != mRightPressX || y != mRightPressY ||
+                    (lastMouseDragX >= 0 && lastMouseDragY >= 0 && (x != lastMouseDragX || y != lastMouseDragY)))
+                {
+                    // Catch any nonzero right-button motion (including 1-frame flicks without
+                    // an intervening MouseDrag or drags where dragWhat.wnd was not armed).
+                    mRightDragOccurred = true;
+                }
+                mRightPressActive = false;
             }
-            const bool wasResize  = (button == 0 && dragWhat.isResize());
-            const bool finishMove = dragWhat.wnd && mMoveDragActive;
+            const bool wasResize       = (button == 0 && dragWhat.isResize());
+            const bool finishMove      = dragWhat.wnd && mMoveDragActive;
+            const bool cancelRightDrag = (button == 1 && mRightDragOccurred);
             if (button >= 0 && button < 2) {
                 mMouseBtnDown[button] = false;
             }
-            if (!wasResize && !finishMove) {
+            if (!wasResize && !finishMove && !cancelRightDrag) {
                 if (IsInVR() && localPosX != -FLT_MAX && localPosY != -FLT_MAX) {
                     ResetVrCursorWatchdog(true);
                 }
@@ -3224,12 +3248,12 @@ ImgWindow::HandleMouseClickGeneric(int x, int y, XPLMMouseStatus inMouse, int bu
                 io.MouseDown[button] = false;
 #endif
             } else {
-                // Resize or committed window move-drag: release outside all rects so ImGui
-                // cancels any in-flight click (never firing Consume()/Dismiss()/buttons on drag-end).
+                // Resize, committed window move-drag, or right-drag/flick: release outside all
+                // rects so ImGui cancels any in-flight click (never firing right-click/Consume/buttons).
 #ifdef IMGUI_V190_REFACTOR
                 io.AddMouseSourceEvent(ImGuiMouseSource_Mouse);
                 io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-                if (finishMove) {
+                if (finishMove || cancelRightDrag) {
                     io.AddMouseButtonEvent(button, false);
                 }
 #else
@@ -3678,6 +3702,68 @@ ImgWindow::HandleRightClickFuncCB(XPLMWindowID /* inWindowID */, int x, int y, X
     return thisWindow->HandleMouseClickGeneric(x, y, inMouse, 1);
 }
 
+
+void
+ImgWindow::BringWindowToFront ()
+{
+    if (!mWindowID) {
+        return;
+    }
+    if (s_CurrentBuildingWindow != nullptr) {
+        DeferSafeAction([this]() {
+            if (mWindowID) {
+                XPLMBringWindowToFront(mWindowID);
+            }
+        });
+        return;
+    }
+    XPLMBringWindowToFront(mWindowID);
+}
+
+void
+ImgWindow::NotifyHostWheelGesture (bool trackCtrl, bool trackAlt, double settleSec)
+{
+    const double now        = static_cast<double>(XPLMGetElapsedTime());
+    const double safeSettle = (settleSec > 0.0) ? settleSec : 0.45;
+    mHostWheelGestureSettleSec = safeSettle;
+    mHostWheelTrackCtrl        = mHostWheelTrackCtrl || trackCtrl;
+    mHostWheelTrackAlt         = mHostWheelTrackAlt  || trackAlt;
+    mHostWheelGestureUntil     = now + safeSettle;
+}
+
+bool
+ImgWindow::IsHostGestureSuppressingTooltips () const
+{
+    if (mHostWheelGestureUntil <= 0.0) {
+        return false;
+    }
+    const double now = static_cast<double>(XPLMGetElapsedTime());
+    bool isLive = false;
+    const XPLMKeyFlags mods = GetModifierKeys(&isLive);
+    bool modHeld = false;
+    if (isLive) {
+        if (mHostWheelTrackCtrl && ((mods & xplm_ControlFlag) != 0))   modHeld = true;
+        if (mHostWheelTrackAlt  && ((mods & xplm_OptionAltFlag) != 0)) modHeld = true;
+    } else if (ImGui::GetCurrentContext() != nullptr) {
+        const ImGuiIO& io = ImGui::GetIO();
+        if (mHostWheelTrackCtrl && (io.KeyCtrl || io.KeySuper)) modHeld = true;
+        if (mHostWheelTrackAlt  && io.KeyAlt)                   modHeld = true;
+    }
+    if (modHeld) {
+        const double extended = now + mHostWheelGestureSettleSec;
+        if (extended > mHostWheelGestureUntil) {
+            mHostWheelGestureUntil = extended;
+        }
+        return true;
+    }
+    if (now < mHostWheelGestureUntil) {
+        return true;
+    }
+    mHostWheelGestureUntil = 0.0;
+    mHostWheelTrackCtrl    = false;
+    mHostWheelTrackAlt     = false;
+    return false;
+}
 
 void
 ImgWindow::SetWindowTitle(const std::string &title)

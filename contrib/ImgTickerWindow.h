@@ -200,6 +200,9 @@ public:
             mQuickConfigFrozenNow = ResolveXplmTime(-1.0);
         }
         mQuickConfigOpen = open;
+        if (mQuickConfigOpen && !IsInVR()) {
+            BringWindowToFront();
+        }
     }
     bool IsQuickConfigOpen() const { return mQuickConfigOpen; }
 
@@ -428,6 +431,9 @@ public:
                 PositionAtScreenAnchor(curW, curH);
             }
             SetVisible(true);
+            if (!IsInVR()) {
+                BringWindowToFront();
+            }
         } else {
             ClearWindowDragArea();
             SyncVisibility();
@@ -444,6 +450,9 @@ public:
         const uint64_t id = GetFeed().Push(std::move(item), now, mConfig.coalesce_window_sec);
         if (id != 0 && (itemMask & mConfig.visible_categories) != 0u) {
             EnsureVisibleForActiveTicker();
+            if (!IsInVR()) {
+                BringWindowToFront();
+            }
         }
         return id;
     }
@@ -552,6 +561,10 @@ protected:
                 const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
                 const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
                 if (ctrlDown && !altDown) {
+                    NotifyHostWheelGesture(true, false);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+                    ImGui::TimedTooltip::ClearActiveTooltip();
+#endif
                     StepTickerZoom((io.MouseWheel > 0.0f) ? 1 : -1);
                     io.MouseWheel = 0.0f;
                 }
@@ -801,6 +814,9 @@ private:
                 }
             }
             SetVisible(true);
+            if (!IsInVR()) {
+                BringWindowToFront();
+            }
         }
     }
 

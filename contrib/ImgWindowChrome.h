@@ -271,6 +271,10 @@ inline void ApplyActions(
             const int  dir      = (io.MouseWheel > 0.0f) ? 1 : -1;
 
             if (ctrlDown && !altDown && cfg.enable_zoom) {
+                win.NotifyHostWheelGesture(true, false);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+                ImGui::TimedTooltip::ClearActiveTooltip();
+#endif
                 const float oldZoom = state.GetZoom();
                 const float step    = (cfg.zoom_wheel_step > 0.0f) ? cfg.zoom_wheel_step : 0.05f;
                 const float minZ    = (cfg.min_zoom > 0.0f) ? cfg.min_zoom : 0.50f;
@@ -294,6 +298,10 @@ inline void ApplyActions(
                 }
                 io.MouseWheel = 0.0f; // Consume so body sliders/scrollbars do not double-act
             } else if (altDown && !ctrlDown && cfg.enable_glass && cfg.enable_opacity && state.IsEffectiveGlass(host)) {
+                win.NotifyHostWheelGesture(false, true);
+#if defined(IMGUI_TOOLTIP_EXT_READY)
+                ImGui::TimedTooltip::ClearActiveTooltip();
+#endif
                 const float oldOp = state.glass_opacity;
                 const float step  = (cfg.opacity_wheel_step > 0.0f) ? (std::max)(cfg.opacity_wheel_step, 0.05f) : 0.05f;
                 const float minOp = (cfg.glass_opacity_min >= 0.0f) ? cfg.glass_opacity_min : 0.20f;

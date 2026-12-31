@@ -375,9 +375,19 @@ public:
     void GetWindowGeometry (int& left, int& top, int& right, int& bottom) const
     { XPLMGetWindowGeometry(mWindowID, &left, &top, &right, &bottom); }
     
-    /** Sets the current window geometry */
+    /** Sets the current window geometry (also refreshes cached mLeft/mTop/mRight/mBottom
+     *  so immediate hit-tests between SetWindowGeometry() and the next DrawWindowCB never
+     *  see stale bounds after ShrinkWrapToMeasured() expands a window). */
     void SetWindowGeometry (int left, int top, int right, int bottom)
-    { XPLMSetWindowGeometry(mWindowID, left, top, right, bottom); }
+    {
+        XPLMSetWindowGeometry(mWindowID, left, top, right, bottom);
+        if (left < right && top > bottom) {
+            mLeft   = left;
+            mTop    = top;
+            mRight  = right;
+            mBottom = bottom;
+        }
+    }
 
     /** Gets the current window geometry of a popped out window */
     void GetWindowGeometryOS (int& left, int& top, int& right, int& bottom) const
@@ -695,8 +705,21 @@ public:
     static void  SetVrTeleportSettleDelay (float seconds);
     static float GetVrTeleportSettleDelay ();
 
-    /** Bring window to front of Z-order */
-    void BringWindowToFront () { XPLMBringWindowToFront(mWindowID); }
+    /** Bring window to front of Z-order (never takes keyboard focus).
+     *  Safe to call during buildInterface()/DrawWindowCB: automatically defers via
+     *  DeferSafeAction() onto the next flight loop tick so XPLM's floating-window
+     *  Z-order list is never mutated mid-draw. */
+    void BringWindowToFront ();
+
+#define IMGWINDOW_HOST_WHEEL_GESTURE_DEFINED 1
+    /** Records a host-handled modifier + mouse-wheel gesture (e.g. Ctrl/Cmd+Wheel zoom
+     *  or Alt/Option+Wheel Glass opacity) so ImGee TimedTooltip suppresses tooltips
+     *  while the initiating modifier key stays held plus a brief post-release settle
+     *  window (default 0.45s), without affecting IsWindowMoving(). */
+    void NotifyHostWheelGesture (bool trackCtrl, bool trackAlt, double settleSec = 0.45);
+
+    /** Returns true while a recent host modifier+wheel gesture is suppressing tooltips. */
+    bool IsHostGestureSuppressingTooltips () const;
     
     /** Is Window in front of Z-order? */
     bool IsWindowInFront () const { return XPLMIsWindowInFront(mWindowID) != 0; }
@@ -1578,6 +1601,15 @@ private:
     int   mMoveDragThreshold          = 0;
     /** Latched true whenever the active/last right-button press moved >= 1 boxel (cleared on next right-button press). */
     bool  mRightDragOccurred          = false;
+    bool  mRightPressActive           = false;
+    int   mRightPressX                = -1;
+    int   mRightPressY                = -1;
+
+    /** Host modifier+wheel tooltip suppression window (keeps IsWindowMoving() strictly for dragWhat). */
+    mutable double mHostWheelGestureUntil     = 0.0;
+    double         mHostWheelGestureSettleSec = 0.45;
+    mutable bool   mHostWheelTrackCtrl        = false;
+    mutable bool   mHostWheelTrackAlt         = false;
 
 #ifdef IMGUI_V190_REFACTOR
 private:
