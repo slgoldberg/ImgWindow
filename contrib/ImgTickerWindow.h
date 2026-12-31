@@ -450,9 +450,6 @@ public:
         const uint64_t id = GetFeed().Push(std::move(item), now, mConfig.coalesce_window_sec);
         if (id != 0 && (itemMask & mConfig.visible_categories) != 0u) {
             EnsureVisibleForActiveTicker();
-            if (!IsInVR()) {
-                BringWindowToFront();
-            }
         }
         return id;
     }
@@ -814,9 +811,6 @@ private:
                 }
             }
             SetVisible(true);
-            if (!IsInVR()) {
-                BringWindowToFront();
-            }
         }
     }
 

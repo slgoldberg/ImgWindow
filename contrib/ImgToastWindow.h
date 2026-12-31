@@ -479,9 +479,6 @@ public:
         const uint64_t id = GetManager().Post(std::move(req), now);
         if (id != 0) {
             EnsureVisibleForActiveAlert();
-            if (!IsInVR()) {
-                BringWindowToFront();
-            }
         }
         return id;
     }
@@ -857,9 +854,6 @@ private:
                 }
             }
             SetVisible(true);
-            if (!IsInVR()) {
-                BringWindowToFront();
-            }
         }
     }
 
