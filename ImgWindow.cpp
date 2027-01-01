@@ -2799,7 +2799,28 @@ ImgWindow::updateImgui()
         }), s_TexturesPendingDestruction.end());
     }
 
+    // Hold io.MouseWheel across ImGui::NewFrame() when Cmd/Ctrl or Option/Alt is
+    // held exclusively in 2D so ImGui's native UpdateMouseWheel() does not scroll
+    // vertically on macOS Cmd+Wheel / Option+Wheel (or Win/Linux Alt+Wheel) while
+    // Tier-2 widgets and Tier-3 window shortcuts process the gesture. Bare wheel
+    // and Shift+Wheel pass straight into NewFrame() so Tier-1 scrollbars stay native.
+    const bool modPrimaryDown = io.KeyCtrl || io.KeySuper;
+    const bool modAltDown     = io.KeyAlt;
+    const bool holdWheelAcrossNewFrame =
+        !inVR &&
+        !IsWindowMoving() &&
+        (io.MouseWheel != 0.0f) &&
+        ((modPrimaryDown && !modAltDown) || (modAltDown && !modPrimaryDown));
+    const float heldModWheelY = holdWheelAcrossNewFrame ? io.MouseWheel : 0.0f;
+    if (holdWheelAcrossNewFrame) {
+        io.MouseWheel = 0.0f;
+    }
+
     ImGui::NewFrame();
+
+    if (holdWheelAcrossNewFrame) {
+        io.MouseWheel += heldModWheelY;
+    }
 
     // 1-Click Toolbar Buttons over Active InputText:
     // If an InputText currently holds g.ActiveId and the user clicked outside its bounding rect,
@@ -2833,7 +2854,13 @@ ImgWindow::updateImgui()
     
     // Set the static context hook before building so extensions can query this window
     s_CurrentBuildingWindow = this;
+    mPostBuildWheelHandler = nullptr;
     buildInterface();
+    if (mPostBuildWheelHandler) {
+        auto wheelHandler = std::move(mPostBuildWheelHandler);
+        mPostBuildWheelHandler = nullptr;
+        wheelHandler();
+    }
     s_CurrentBuildingWindow = nullptr;
 
     // Belt-and-suspenders guard: ensure this window's context is active before ImGui::End()
@@ -3729,6 +3756,16 @@ ImgWindow::NotifyHostWheelGesture (bool trackCtrl, bool trackAlt, double settleS
     mHostWheelTrackCtrl        = mHostWheelTrackCtrl || trackCtrl;
     mHostWheelTrackAlt         = mHostWheelTrackAlt  || trackAlt;
     mHostWheelGestureUntil     = now + safeSettle;
+}
+
+void
+ImgWindow::SetPostBuildWheelHandler (std::function<void()> handler)
+{
+    if (s_CurrentBuildingWindow == this) {
+        mPostBuildWheelHandler = std::move(handler);
+    } else if (handler) {
+        handler();
+    }
 }
 
 bool

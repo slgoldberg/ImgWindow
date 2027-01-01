@@ -138,6 +138,30 @@ inline void PrepareFrameStyle(
     ApplyWindowBgAlpha(host, state);
 }
 
+/** Enforces MinWidthLock XPLM resizing floor from live CalcChromeMinWidth(). */
+inline void EnforceMinWidthLock(
+    ImgWindow& win,
+    const ImGui::WindowChromeConfig& cfg,
+    const ImGui::WindowChromeHost& host)
+{
+    if (cfg.tier == ImGui::WindowChromeTier::Panel &&
+        cfg.width_policy == ImGui::WindowChromeWidthPolicy::MinWidthLock &&
+        host.is_resizable)
+    {
+        const float minWChrome = ImGui::CalcChromeMinWidth(cfg, &host);
+        if (minWChrome > 0.0f) {
+            int curMinW = 0, curMinH = 0, curMaxW = 0, curMaxH = 0;
+            win.GetWindowResizingLimits(curMinW, curMinH, curMaxW, curMaxH);
+            const float padX = ImGui::GetStyle().WindowPadding.x * 2.0f;
+            const int reqMinW = static_cast<int>(std::ceil(minWChrome + padX));
+            const int clampedReq = (curMaxW > 0 && reqMinW > curMaxW) ? curMaxW : reqMinW;
+            if (clampedReq > curMinW) {
+                win.SetWindowResizingLimits(clampedReq, curMinH, curMaxW, curMaxH);
+            }
+        }
+    }
+}
+
 /** Applies ImGui::WindowChromeActions returned by DrawWindowChromeBar() cleanly
  *  to a Layer-1 ImgWindow (strictly outside any PushStyleColor scope).
  *
@@ -189,25 +213,7 @@ inline void ApplyActions(
     }
 
     // 3. MinWidthLock policy helper: ensure XPLM minimum width honors live CalcChromeMinWidth()
-    auto enforceMinWidthLock = [&]() {
-        if (cfg.tier == ImGui::WindowChromeTier::Panel &&
-            cfg.width_policy == ImGui::WindowChromeWidthPolicy::MinWidthLock &&
-            host.is_resizable)
-        {
-            const float minWChrome = ImGui::CalcChromeMinWidth(cfg, &host);
-            if (minWChrome > 0.0f) {
-                int curMinW = 0, curMinH = 0, curMaxW = 0, curMaxH = 0;
-                win.GetWindowResizingLimits(curMinW, curMinH, curMaxW, curMaxH);
-                const float padX = ImGui::GetStyle().WindowPadding.x * 2.0f;
-                const int reqMinW = static_cast<int>(std::ceil(minWChrome + padX));
-                const int clampedReq = (curMaxW > 0 && reqMinW > curMaxW) ? curMaxW : reqMinW;
-                if (clampedReq > curMinW) {
-                    win.SetWindowResizingLimits(clampedReq, curMinH, curMaxW, curMaxH);
-                }
-            }
-        }
-    };
-    enforceMinWidthLock();
+    EnforceMinWidthLock(win, cfg, host);
 
     // 4. Deferred theme swap strictly outside any PushStyleColor scope
     if (autoApplyTheme && act.theme_changed) {
@@ -225,7 +231,7 @@ inline void ApplyActions(
     }
     if (act.zoom_committed && host.scale_on_zoom) {
         win.ScaleWindowGeometry(act.from_zoom, act.to_zoom);
-        enforceMinWidthLock();
+        EnforceMinWidthLock(win, cfg, host);
     }
 
     // 7. 1-click [Fit] / Undo aspect restore
@@ -253,69 +259,98 @@ inline void ApplyActions(
         win.SetImgCursorHandling(state.dynamic_cursors);
     }
 
-    // 9a. Safe OS-modifier + mouse-wheel shortcuts (2D hovered, no active item/popup):
-    //     - Ctrl/Cmd + Wheel: step zoom by +-5% (when cfg.show_zoom)
-    //     - Alt/Option + Wheel: step Glass opacity by +-5% (strictly when cfg.show_glass && state.transparent_hud)
-    //     Bare wheel is NEVER intercepted here so cockpit/body scroll & sliders stay untouched.
-    if (!host.is_in_vr && !win.IsWindowMoving() &&
-        ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
-        !ImGui::IsAnyItemActive() &&
-        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+    // 9a. Tier-3 Fallback OS-modifier + mouse-wheel shortcuts (runs AFTER buildInterface()
+    //     completes so Tier-1 scrollbars and Tier-2 per-widget wheel controls ALWAYS get
+    //     first crack at io.MouseWheel regardless of which modifier key is held):
+    //     - Ctrl/Cmd + Wheel: step window zoom by +-5% (when cfg.enable_zoom)
+    //     - Alt/Option + Wheel: step Glass opacity by +-5% when Glass is ON, or Backdrop
+    //       Tint / Saturation (opaque_saturation) by +-5% when Glass is OFF or Pop-Out
+    //       (when cfg.enable_opacity)
+    //     Bare wheel is NEVER intercepted here.
     {
-        ImGuiIO& io = ImGui::GetIO();
-        if (io.MouseWheel != 0.0f) {
-            bool isLive = false;
-            const XPLMKeyFlags mods = ImgWindow::GetModifierKeys(&isLive);
-            const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
-            const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
-            const int  dir      = (io.MouseWheel > 0.0f) ? 1 : -1;
+        const ImGui::WindowChromeConfig cfgVal  = cfg;
+        const ImGui::WindowChromeHost   hostVal = host;
+        // Only write outModifierZoomChanged on synchronous (non-buildInterface) calls
+        // so we never dereference a caller's stack local after buildInterface() returns.
+        bool* const syncZoomOut = win.IsBuildingInterface() ? nullptr : outModifierZoomChanged;
+        win.SetPostBuildWheelHandler([&win, cfgVal, hostVal, &state, syncZoomOut]() {
+            bool wheelWidgetHovered = false;
+#if defined(IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED)
+            wheelWidgetHovered = ImGui::Detail::IsWheelWidgetHoveredThisFrame();
+#endif
+            if (!hostVal.is_in_vr && !win.IsWindowMoving() &&
+                !wheelWidgetHovered &&
+                ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
+                !ImGui::IsAnyItemActive() &&
+                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+            {
+                ImGuiIO& io = ImGui::GetIO();
+                if (io.MouseWheel != 0.0f) {
+                    bool isLive = false;
+                    const XPLMKeyFlags mods = ImgWindow::GetModifierKeys(&isLive);
+                    const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
+                    const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
+                    const int  dir      = (io.MouseWheel > 0.0f) ? 1 : -1;
 
-            if (ctrlDown && !altDown && cfg.enable_zoom) {
-                win.NotifyHostWheelGesture(true, false);
+                    if (ctrlDown && !altDown && cfgVal.enable_zoom) {
+                        win.NotifyHostWheelGesture(true, false);
 #if defined(IMGUI_TOOLTIP_EXT_READY)
-                ImGui::TimedTooltip::ClearActiveTooltip();
+                        ImGui::TimedTooltip::ClearActiveTooltip();
 #endif
-                const float oldZoom = state.GetZoom();
-                const float step    = (cfg.zoom_wheel_step > 0.0f) ? cfg.zoom_wheel_step : 0.05f;
-                const float minZ    = (cfg.min_zoom > 0.0f) ? cfg.min_zoom : 0.50f;
-                const float maxZ    = (cfg.max_zoom > minZ) ? cfg.max_zoom : 2.50f;
-                float newZoom = std::round((oldZoom + dir * step) * 100.0f) * 0.01f;
-                newZoom = (std::max)(minZ, (std::min)(maxZ, newZoom));
-                if (std::fabs(newZoom - oldZoom) > 0.001f) {
-                    // Use state.SetZoom() (not viewport.SetZoom()) so _committed_zoom stays
-                    // synced with the immediately resized window and 100% / slider resets
-                    // always scale from the true current zoom instead of a stale baseline.
-                    state.SetZoom(newZoom);
-                    win.SetCurrentZoomScale(state.GetZoom());
-                    if (host.scale_on_zoom) {
-                        win.ScaleWindowGeometry(oldZoom, state.GetZoom());
-                        enforceMinWidthLock();
-                    }
-                    if (outModifierZoomChanged) {
-                        *outModifierZoomChanged = true;
-                    }
-                    win.MarkUserStateDirty();
-                }
-                io.MouseWheel = 0.0f; // Consume so body sliders/scrollbars do not double-act
-            } else if (altDown && !ctrlDown && cfg.enable_glass && cfg.enable_opacity && state.IsEffectiveGlass(host)) {
-                win.NotifyHostWheelGesture(false, true);
+                        const float oldZoom = state.GetZoom();
+                        const float step    = (cfgVal.zoom_wheel_step > 0.0f) ? cfgVal.zoom_wheel_step : 0.05f;
+                        const float minZ    = (cfgVal.min_zoom > 0.0f) ? cfgVal.min_zoom : 0.50f;
+                        const float maxZ    = (cfgVal.max_zoom > minZ) ? cfgVal.max_zoom : 2.50f;
+                        float newZoom = std::round((oldZoom + dir * step) * 100.0f) * 0.01f;
+                        newZoom = (std::max)(minZ, (std::min)(maxZ, newZoom));
+                        if (std::fabs(newZoom - oldZoom) > 0.001f) {
+                            // Use state.SetZoom() (not viewport.SetZoom()) so _committed_zoom stays
+                            // synced with the immediately resized window and 100% / slider resets
+                            // always scale from the true current zoom instead of a stale baseline.
+                            state.SetZoom(newZoom);
+                            win.SetCurrentZoomScale(state.GetZoom());
+                            if (hostVal.scale_on_zoom) {
+                                win.ScaleWindowGeometry(oldZoom, state.GetZoom());
+                                EnforceMinWidthLock(win, cfgVal, hostVal);
+                            }
+                            if (syncZoomOut) {
+                                *syncZoomOut = true;
+                            }
+                            win.MarkUserStateDirty();
+                        }
+                        io.MouseWheel = 0.0f;
+                    } else if (altDown && !ctrlDown && cfgVal.enable_opacity) {
+                        win.NotifyHostWheelGesture(false, true);
 #if defined(IMGUI_TOOLTIP_EXT_READY)
-                ImGui::TimedTooltip::ClearActiveTooltip();
+                        ImGui::TimedTooltip::ClearActiveTooltip();
 #endif
-                const float oldOp = state.glass_opacity;
-                const float step  = (cfg.opacity_wheel_step > 0.0f) ? (std::max)(cfg.opacity_wheel_step, 0.05f) : 0.05f;
-                const float minOp = (cfg.glass_opacity_min >= 0.0f) ? cfg.glass_opacity_min : 0.20f;
-                const float maxOp = (cfg.glass_opacity_max > minOp) ? cfg.glass_opacity_max : 1.00f;
-                float newOp = std::round((oldOp + dir * step) * 100.0f) * 0.01f;
-                newOp = (std::max)(minOp, (std::min)(maxOp, newOp));
-                if (std::fabs(newOp - oldOp) > 0.001f) {
-                    state.glass_opacity = newOp;
-                    ApplyWindowBgAlpha(host, state);
-                    win.MarkUserStateDirty();
+                        const float step = (cfgVal.opacity_wheel_step > 0.0f) ? (std::max)(cfgVal.opacity_wheel_step, 0.05f) : 0.05f;
+                        if (state.IsEffectiveGlass(hostVal)) {
+                            const float oldOp = state.glass_opacity;
+                            const float minOp = (cfgVal.glass_opacity_min >= 0.0f) ? cfgVal.glass_opacity_min : 0.20f;
+                            const float maxOp = (cfgVal.glass_opacity_max > minOp) ? cfgVal.glass_opacity_max : 1.00f;
+                            float newOp = std::round((oldOp + dir * step) * 100.0f) * 0.01f;
+                            newOp = (std::max)(minOp, (std::min)(maxOp, newOp));
+                            if (std::fabs(newOp - oldOp) > 0.001f) {
+                                state.glass_opacity = newOp;
+                                ApplyWindowBgAlpha(hostVal, state);
+                                win.MarkUserStateDirty();
+                            }
+                        } else {
+                            const float oldSat = state.opaque_saturation;
+                            float newSat = std::round((oldSat + dir * step) * 100.0f) * 0.01f;
+                            newSat = (std::max)(0.0f, (std::min)(1.0f, newSat));
+                            if (std::fabs(newSat - oldSat) > 0.001f) {
+                                state.opaque_saturation = newSat;
+                                ApplyWindowBgAlpha(hostVal, state);
+                                win.MarkUserStateDirty();
+                            }
+                        }
+                        io.MouseWheel = 0.0f;
+                    }
                 }
-                io.MouseWheel = 0.0f;
             }
-        }
+        });
     }
 
 #if defined(IMGEE_WINDOW_CHROME_DOCK_DEFINED)

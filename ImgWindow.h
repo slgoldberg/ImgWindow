@@ -720,6 +720,16 @@ public:
 
     /** Returns true while a recent host modifier+wheel gesture is suppressing tooltips. */
     bool IsHostGestureSuppressingTooltips () const;
+
+#define IMGWINDOW_POST_BUILD_WHEEL_HANDLER_DEFINED 1
+    /** Registers a Tier-3 (lowest-priority fallback) mouse-wheel handler to run
+     *  at the end of the current buildInterface() pass -- AFTER all Tier-1 scrollbars
+     *  and Tier-2 per-widget wheel controls have had first crack at io.MouseWheel.
+     *  If called outside buildInterface(), executes synchronously right away. */
+    void SetPostBuildWheelHandler (std::function<void()> handler);
+
+    /** Returns true while executing inside this window's buildInterface() pass. */
+    bool IsBuildingInterface () const { return s_CurrentBuildingWindow == this; }
     
     /** Is Window in front of Z-order? */
     bool IsWindowInFront () const { return XPLMIsWindowInFront(mWindowID) != 0; }
@@ -1610,6 +1620,8 @@ private:
     double         mHostWheelGestureSettleSec = 0.45;
     mutable bool   mHostWheelTrackCtrl        = false;
     mutable bool   mHostWheelTrackAlt         = false;
+    /** Tier-3 post-buildInterface() fallback wheel handler (cleared every frame). */
+    std::function<void()> mPostBuildWheelHandler;
 
 #ifdef IMGUI_V190_REFACTOR
 private:
