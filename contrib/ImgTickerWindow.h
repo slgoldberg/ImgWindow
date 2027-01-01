@@ -476,6 +476,24 @@ public:
         return GetFeed().HistoryCount();
     }
 
+#if defined(IMGEE_TICKER_PAUSE_BUTTON_DEFINED)
+    void SetPaused(bool paused) {
+        GetFeed().SetPaused(paused);
+    }
+
+    bool IsPaused() const {
+        return GetFeed().IsPaused();
+    }
+
+    void TogglePaused() {
+        GetFeed().TogglePaused();
+    }
+
+    size_t PausedNewCount() const {
+        return GetFeed().PausedNewCount();
+    }
+#endif
+
     void SyncVisibility(double now_sec = -1.0) {
         const bool active = mPlacementPreview || mHistoryLogOpen || HasLiveItems(now_sec);
         if (active) {
