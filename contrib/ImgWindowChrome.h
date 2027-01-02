@@ -278,11 +278,27 @@ inline void ApplyActions(
 #if defined(IMGEE_WHEEL_WIDGET_HOVER_TRACKING_DEFINED)
             wheelWidgetHovered = ImGui::Detail::IsWheelWidgetHoveredThisFrame();
 #endif
+            bool blockedByPopup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+            bool drawerOnlyOpen = false;
+#if defined(IMGEE_WINDOW_CHROME_NESTED_POPUP_STATE_DEFINED)
+            // Keep Tier-3 Cmd/Ctrl+Wheel and Option/Alt+Wheel active while the [Gear]
+            // overlay drawer / configurator is open (so users can watch live Zoom/Opacity/Tint
+            // readouts update), while still yielding to nested popups (e.g. Theme combo) and
+            // Tier-2 wheel widgets inside the drawer.
+            if (blockedByPopup && state.configurator_open && !state._nested_popup_open) {
+                blockedByPopup = false;
+                drawerOnlyOpen = true;
+            }
+#endif
+            const ImGuiHoveredFlags hoverFlags = drawerOnlyOpen
+                ? (ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByPopup)
+                : ImGuiHoveredFlags_RootAndChildWindows;
+
             if (!hostVal.is_in_vr && !win.IsWindowMoving() &&
                 !wheelWidgetHovered &&
-                ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows) &&
+                ImGui::IsWindowHovered(hoverFlags) &&
                 !ImGui::IsAnyItemActive() &&
-                !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId))
+                !blockedByPopup)
             {
                 ImGuiIO& io = ImGui::GetIO();
                 if (io.MouseWheel != 0.0f) {
@@ -291,6 +307,16 @@ inline void ApplyActions(
                     const bool ctrlDown = ((mods & xplm_ControlFlag) != 0) || (!isLive && (io.KeyCtrl || io.KeySuper));
                     const bool altDown  = ((mods & xplm_OptionAltFlag) != 0) || (!isLive && io.KeyAlt);
                     const int  dir      = (io.MouseWheel > 0.0f) ? 1 : -1;
+
+                    bool row2InlineVisible = false;
+                    if (cfgVal.tier == ImGui::WindowChromeTier::Panel && !state._collapsed_to_popover) {
+#if defined(IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED)
+                        row2InlineVisible = (cfgVal.row2_mode == ImGui::WindowChromeRow2Mode::InlineAlways);
+#else
+                        row2InlineVisible = true;
+#endif
+                    }
+                    const bool showHudPill = !state.configurator_open && !row2InlineVisible;
 
                     if (ctrlDown && !altDown && cfgVal.enable_zoom) {
                         win.NotifyHostWheelGesture(true, false);
@@ -318,6 +344,14 @@ inline void ApplyActions(
                             }
                             win.MarkUserStateDirty();
                         }
+#if defined(IMGEE_WINDOW_CHROME_HUD_READOUT_DEFINED)
+                        if (showHudPill) {
+                            char hudBuf[32];
+                            std::snprintf(hudBuf, sizeof(hudBuf), "Zoom %d%%",
+                                          static_cast<int>(std::lround(state.GetZoom() * 100.0f)));
+                            ImGui::ShowWindowChromeHud(state, hudBuf);
+                        }
+#endif
                         io.MouseWheel = 0.0f;
                     } else if (altDown && !ctrlDown && cfgVal.enable_opacity) {
                         win.NotifyHostWheelGesture(false, true);
@@ -336,6 +370,14 @@ inline void ApplyActions(
                                 ApplyWindowBgAlpha(hostVal, state);
                                 win.MarkUserStateDirty();
                             }
+#if defined(IMGEE_WINDOW_CHROME_HUD_READOUT_DEFINED)
+                            if (showHudPill) {
+                                char hudBuf[32];
+                                std::snprintf(hudBuf, sizeof(hudBuf), "Opacity %d%%",
+                                              static_cast<int>(std::lround(state.glass_opacity * 100.0f)));
+                                ImGui::ShowWindowChromeHud(state, hudBuf);
+                            }
+#endif
                         } else {
                             const float oldSat = state.opaque_saturation;
                             float newSat = std::round((oldSat + dir * step) * 100.0f) * 0.01f;
@@ -345,6 +387,14 @@ inline void ApplyActions(
                                 ApplyWindowBgAlpha(hostVal, state);
                                 win.MarkUserStateDirty();
                             }
+#if defined(IMGEE_WINDOW_CHROME_HUD_READOUT_DEFINED)
+                            if (showHudPill) {
+                                char hudBuf[32];
+                                std::snprintf(hudBuf, sizeof(hudBuf), "Tint %d%%",
+                                              static_cast<int>(std::lround(state.opaque_saturation * 100.0f)));
+                                ImGui::ShowWindowChromeHud(state, hudBuf);
+                            }
+#endif
                         }
                         io.MouseWheel = 0.0f;
                     }

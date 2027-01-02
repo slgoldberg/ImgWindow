@@ -5,16 +5,24 @@
 // License: BSD 3-Clause (see LICENSE)
 //
 // Optional header-only X-Plane convenience wrapper subclassing ImgWindow and
-// hosting ImGee's standalone ImGui::DocumentViewer (contrib/imgee.h).
+// hosting ImGee's unified WindowChrome (Flavor C collapsible OverlayDrawer)
+// paired with standalone ImGui::DocumentViewer (contrib/imgee.h).
 //
 // Automatically wires X-Plane window chrome and lifecycle callbacks:
+//   - Unified 2-row header silhouette:
+//       * Row 1 (ImGee WindowChrome): [X] [Gear] Title Drag Bar [Pop-Out]
+//         (or [Magnet] VR Follow on Teleport in VR; popped-out standalone Row 1
+//         with [X] [Gear] left + [Pop-In] far-right + Row-1 HUD readout pill)
+//       * [Gear] Flavor C Overlay Drawer: Zoom / [Fit] / Theme / Glass / Opacity
+//         or Tint / Dynamic Cursors (3-width cascade, zero window resize)
+//       * Row 2 (DocumentViewer): [Contents v] [Reset] [Find] + right-aligned
+//         [Reload] / [PDF]
 //   - Proportional window resizing on zoom & [Fit] (via ScaleWindowGeometry /
-//     ResizeToScale with unscaled 1.0x header + footer chrome)
-//   - Deferred flight-loop Pop-Out <-> In-Sim <-> VR window mode transitions
-//     with automatic in-sim boxel geometry save/restore
-//   - Self-decorated top avionics drag grip (kept clear of Row 1 controls)
-//   - Dynamic ImGui cursor toggle (SetImgCursorHandling)
-//   - Plugin-relative Markdown & companion PDF path resolution
+//     FitToBaselineOrUndo with unscaled 1.0x chrome + Row 2 + footer)
+//   - 3-tier mouse-wheel ergonomics (bare scroll / widget wheel / Cmd+Wheel
+//     zoom & Option+Wheel opacity/tint with ephemeral Row-1 HUD pill)
+//   - Deferred flight-loop Pop-Out <-> In-Sim <-> VR transitions
+//   - Plugin-relative Markdown & companion PDF path resolution + mtime reload
 //
 // Core ImgWindow.h remains 100% decoupled from ImGee -- include this header
 // only in translation units that want a turnkey X-Plane manual/help window.
@@ -34,11 +42,11 @@
 
 #include "../ImgWindow.h"
 #include "imgee.h"
+#include "ImgWindowChrome.h"
 
 #if defined(IMGUI_DOC_VIEWER_H)
 
 #include <XPLMDisplay.h>
-#include <XPLMProcessing.h>
 #include <XPLMPlugin.h>
 
 #include <algorithm>
@@ -62,7 +70,7 @@ public:
     static constexpr int kDefaultMinHeight = 380;
     static constexpr int kDefaultMaxWidth  = 2560;
     static constexpr int kDefaultMaxHeight = 1600;
-    static constexpr int kDefaultChromeH   = 72;
+    static constexpr int kDefaultChromeH   = 84;
 
     explicit ImgDocWindow(
         const std::string& windowTitle = "Documentation",
@@ -89,20 +97,7 @@ public:
         initDocWindow(windowTitle, initW, initH, cursors);
     }
 
-    ~ImgDocWindow() override
-    {
-#if defined(XPLM210)
-        if (mFlightLoopId) {
-            XPLMDestroyFlightLoop(mFlightLoopId);
-            mFlightLoopId = nullptr;
-        }
-#else
-        if (mLegacyFlightLoopRegistered) {
-            XPLMUnregisterFlightLoopCallback(&ImgDocWindow::flightLoopCB, this);
-            mLegacyFlightLoopRegistered = false;
-        }
-#endif
-    }
+    ~ImgDocWindow() override = default;
 
     // ------------------------------------------------------------------------
     // Document Content & File Loading
@@ -168,7 +163,7 @@ public:
         return false;
     }
 
-    /** Configures an optional companion PDF manual path or URL (enables [PDF] button in Row 1).
+    /** Configures an optional companion PDF manual path or URL (enables right-aligned [PDF] button).
      *  Local relative paths are resolved against the calling plugin's folder and shown only if found. */
     void SetCompanionPdfPath(const std::string& pdfPathOrUrl)
     {
@@ -258,6 +253,7 @@ public:
                 win->SetMarkdownText(mdText);
                 ImgWindow::AddShutdownHandler(&ImgDocWindow::shutdownAboutImGeeWindow);
             } else {
+                win->mDocTitle = winTitle;
                 win->SetWindowTitle(winTitle);
                 if (!mdText.empty()) {
                     win->SetMarkdownText(mdText);
@@ -271,7 +267,7 @@ public:
 #endif
 
     // ------------------------------------------------------------------------
-    // Viewer State, Theme, Zoom & Navigation Accessors
+    // Viewer & Chrome State, Theme, Zoom & Navigation Accessors
     // ------------------------------------------------------------------------
 
     ImGui::DocumentViewerState&       GetViewerState()       { return mState; }
@@ -279,6 +275,14 @@ public:
 
     ImGui::DocumentViewerConfig&       GetViewerConfig()       { return mConfig; }
     const ImGui::DocumentViewerConfig& GetViewerConfig() const { return mConfig; }
+
+#if defined(IMGUI_WINDOW_CHROME_H)
+    ImGui::WindowChromeConfig&       GetChromeConfig()       { return mChromeConfig; }
+    const ImGui::WindowChromeConfig& GetChromeConfig() const { return mChromeConfig; }
+
+    ImGui::WindowChromeState&        GetChromeState()        { return mChromeState; }
+    const ImGui::WindowChromeState&  GetChromeState() const  { return mChromeState; }
+#endif
 
     void SetScaleWindowOnZoom(bool enable) { mScaleWindowOnZoom = enable; }
     bool GetScaleWindowOnZoom() const { return mScaleWindowOnZoom; }
@@ -291,26 +295,51 @@ public:
 
     void SetZoom(float zoom, bool resizeWindow = false)
     {
-        const float oldZoom = mState.viewport.zoom;
-        if (mState.viewport.SetZoom(zoom)) {
+        const float oldZoom = GetZoom();
+        const bool changed = mState.viewport.SetZoom(zoom);
+#if defined(IMGUI_WINDOW_CHROME_H)
+        mChromeState.SetZoom(mState.viewport.zoom);
+        mLastSyncedZoom = mState.viewport.zoom;
+#endif
+        if (changed) {
             SetCurrentZoomScale(mState.viewport.zoom);
             if (resizeWindow && mScaleWindowOnZoom) {
                 ScaleWindowGeometry(oldZoom, mState.viewport.zoom);
             }
         }
     }
-    float GetZoom() const { return mState.viewport.zoom; }
+    float GetZoom() const
+    {
+#if defined(IMGUI_WINDOW_CHROME_H)
+        return mChromeState.GetZoom();
+#else
+        return mState.viewport.zoom;
+#endif
+    }
 
     void SetTheme(int themeIndex)
     {
         mState.theme_index = ImClamp(themeIndex, 0, ImGui::DocumentViewerTheme_COUNT - 1);
+#if defined(IMGUI_WINDOW_CHROME_H)
+        mChromeState.theme_index = mState.theme_index;
+        mLastSyncedTheme         = mState.theme_index;
+#endif
         mDocThemeApplied = (mDocImGuiContext != nullptr);
         ImGuiContext* prevCtx = ImGui::GetCurrentContext();
         if (mDocImGuiContext) ImGui::SetCurrentContext(mDocImGuiContext);
-        ImGui::ApplyDocumentViewerTheme(
-            mState.theme_index,
-            mState.transparent_hud && IsSelfDecorated(),
-            mState.window_opacity);
+        if (ImGui::GetCurrentContext() != nullptr) {
+#if defined(IMGUI_WINDOW_CHROME_H)
+            ImGui::ApplyWindowChromeTheme(mChromeState.theme_index);
+            const ImGui::WindowChromeHost host = ImgWindowChrome::MakeHost(
+                *this, IsResizableDecoration(), mScaleWindowOnZoom, WindowAnchor::TopLeft());
+            ImgWindowChrome::ApplyWindowBgAlpha(host, mChromeState);
+#else
+            ImGui::ApplyDocumentViewerTheme(
+                mState.theme_index,
+                mState.transparent_hud && IsSelfDecorated(),
+                mState.window_opacity);
+#endif
+        }
         if (prevCtx) ImGui::SetCurrentContext(prevCtx);
     }
     int GetTheme() const { return mState.theme_index; }
@@ -318,6 +347,10 @@ public:
     void SetWindowOpacity(float opacity)
     {
         mState.window_opacity = ImClamp(opacity, 0.10f, 1.00f);
+#if defined(IMGUI_WINDOW_CHROME_H)
+        mChromeState.glass_opacity = mState.window_opacity;
+        mLastSyncedOpacity         = mState.window_opacity;
+#endif
         SetTheme(mState.theme_index);
     }
     float GetWindowOpacity() const { return mState.window_opacity; }
@@ -325,9 +358,23 @@ public:
     void SetTransparentHud(bool enable)
     {
         mState.transparent_hud = enable;
+#if defined(IMGUI_WINDOW_CHROME_H)
+        mChromeState.glass_on = enable;
+        mLastSyncedGlass      = enable;
+#endif
         SetTheme(mState.theme_index);
     }
     bool GetTransparentHud() const { return mState.transparent_hud; }
+
+#if defined(IMGUI_WINDOW_CHROME_H)
+    void SetOpaqueSaturation(float saturation)
+    {
+        mChromeState.opaque_saturation = ImClamp(saturation, 0.0f, 1.0f);
+        mLastSyncedSat                 = mChromeState.opaque_saturation;
+        SetTheme(mState.theme_index);
+    }
+    float GetOpaqueSaturation() const { return mChromeState.opaque_saturation; }
+#endif
 
     // ------------------------------------------------------------------------
     // Single-Line Persistence Codec (Compatible with ImgWindowPrefs::Bind)
@@ -359,11 +406,14 @@ public:
     }
 
     /** Exports combined Layer-1 (geometry + 1.0x baseline + anchor + zoom + dock)
-     *  and DocumentViewer (theme + glass + opacity + dynamic cursors) state into
-     *  a caller-supplied single-line ASCII buffer (zero heap allocation). */
+     *  and DocumentViewer / WindowChrome (theme + glass + opacity + saturation + cursors)
+     *  state into a caller-supplied single-line ASCII buffer (zero heap allocation). */
     size_t ExportStateString(char* outBuf, size_t cap) const
     {
         if (!outBuf || cap == 0) return 0;
+#if defined(IMGUI_WINDOW_CHROME_H)
+        return ImgWindowChrome::ExportStateString(*this, mChromeState, outBuf, cap);
+#else
         size_t pos = ExportWindowStateString(outBuf, cap);
         if (pos >= cap - 1) {
             outBuf[cap - 1] = '\0';
@@ -382,6 +432,7 @@ public:
         }
         outBuf[pos] = '\0';
         return pos;
+#endif
     }
 
     /** Exports combined Layer-1 + DocumentViewer state as a single newline-free
@@ -393,13 +444,21 @@ public:
         return std::string(buf, n);
     }
 
-    /** Restores combined Layer-1 + DocumentViewer state from a string produced by
-     *  ExportStateString(). Unknown keys are silently ignored for forward compatibility. */
+    /** Restores combined Layer-1 + DocumentViewer / WindowChrome state from a string
+     *  produced by ExportStateString(). Unknown keys are silently ignored. */
     bool ImportStateString(
         const char* str,
         WindowSanitizeMode sanitizeMode = WindowSanitizeMode::KeepVisibleMargin)
     {
         if (!str || !*str) return false;
+#if defined(IMGUI_WINDOW_CHROME_H)
+        const bool ok = ImgWindowChrome::ImportStateString(*this, mChromeState, str, sanitizeMode);
+        if (ok) {
+            syncViewerFromChrome();
+            mDocThemeApplied = false;
+        }
+        return ok;
+#else
         bool ok = ImportWindowStateString(str, sanitizeMode);
         bool docKeyFound = false;
 
@@ -464,6 +523,7 @@ public:
             return true;
         }
         return false;
+#endif
     }
 
     bool JumpToAnchor(const char* anchorOrSlug)
@@ -510,6 +570,16 @@ public:
 protected:
     ImGuiWindowFlags_ beforeBegin() override
     {
+#if defined(IMGUI_WINDOW_CHROME_H)
+        reconcileChromeAndViewerState(false);
+        if (mFirstRender || !mDocThemeApplied) {
+            ImGui::ApplyWindowChromeTheme(mChromeState.theme_index);
+            mDocThemeApplied = true;
+        }
+        const ImGui::WindowChromeHost host = ImgWindowChrome::MakeHost(
+            *this, IsResizableDecoration(), mScaleWindowOnZoom, WindowAnchor::TopLeft());
+        ImgWindowChrome::PrepareFrameStyle(*this, host, mChromeState);
+#else
         if (mFirstRender || !mDocThemeApplied) {
             ImGui::ApplyDocumentViewerTheme(
                 mState.theme_index,
@@ -517,13 +587,18 @@ protected:
                 mState.window_opacity);
             mDocThemeApplied = true;
         }
+#endif
         return static_cast<ImGuiWindowFlags_>(
             ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     }
 
     float getFontAdjust() const override
     {
+#if defined(IMGUI_WINDOW_CHROME_H)
+        return mChromeState.GetZoom();
+#else
         return mState.viewport.zoom;
+#endif
     }
 
     /** Optional subclass notification hooks (e.g. to persist settings or sync menu checkmarks) */
@@ -548,28 +623,107 @@ protected:
             }
         }
 
-        // 1. Canonical full-width Row-1 title/drag bar when self-decorated and not popped out
-        //    (both 2D in-sim and VR; native OS titlebar owns Row 1 when popped out).
-        const bool isPoppedOut       = IsPoppedOut();
-        const bool isInVr            = IsInVR();
-        const bool isSelfDecor       = IsSelfDecorated();
-        const bool isSelfResizable2D = IsInsideSim() && (GetWindowDecoration() == xplm_WindowDecorationSelfDecoratedResizable);
-        const bool showCanonicalRow1 = mEnableTopDragGrip && isSelfDecor && !isPoppedOut;
+#if defined(IMGUI_WINDOW_CHROME_H)
+        // 1. Reconcile any post-build Tier-3 wheel edits (or direct state mutations) from last frame
+        reconcileChromeAndViewerState(true);
 
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float padX   = isSelfResizable2D ? 16.0f : (showCanonicalRow1 ? (std::max)(8.0f, style.WindowPadding.x) : 0.0f);
-        const float padBot = isSelfResizable2D ? (mConfig.showFooterCloseButton ? 16.0f : 3.0f) : 0.0f;
+        // 2. Sync live WindowChrome config from DocumentViewer config & title
+        const std::string resolvedTitle = (mConfig.title && mConfig.title[0] != '\0')
+            ? std::string(mConfig.title)
+            : (!mDocTitle.empty()
+                ? mDocTitle
+                : (!mState._auto_doc_title.empty() ? mState._auto_doc_title : std::string("Documentation")));
+        mChromeConfig.title                = resolvedTitle.c_str();
+        mChromeConfig.enable_row1          = mEnableTopDragGrip;
+        mChromeConfig.enable_close_button  = mConfig.showCloseButton;
+        mChromeConfig.enable_popout_button = mConfig.showPopOutButton;
+        mChromeConfig.enable_fit           = mConfig.showFitButton;
+        mChromeConfig.enable_cursor_toggle = mConfig.showCursorToggle;
+        mChromeConfig.enable_theme         = mConfig.showThemePicker;
+        mChromeConfig.enable_glass         = mConfig.showOpacityControls;
+        mChromeConfig.enable_opacity       = mConfig.showOpacityControls;
+        mChromeConfig.show_separator       = !mConfig.showHeaderRow2;
 
-        float contentTopY = isSelfResizable2D ? 10.0f : 0.0f;
-        if (showCanonicalRow1) {
-            contentTopY = renderCanonicalTitleDragBar(padX, isSelfResizable2D, isInVr);
-            SetUnscaledChrome(0, kDefaultChromeH + 26);
-        } else {
-            ClearWindowDragArea();
-            SetUnscaledChrome(0, kDefaultChromeH);
+        const ImGui::WindowChromeHost host = ImgWindowChrome::MakeHost(
+            *this, IsResizableDecoration(), mScaleWindowOnZoom, WindowAnchor::TopLeft());
+
+        // 3. Draw unified WindowChrome backdrop + Row 1 (+ Flavor C [Gear] overlay drawer)
+        ImGui::DrawWindowChromeBackdrop(host, mChromeState);
+        ImGui::WindowChromeActions act = ImGui::DrawWindowChromeBar(mChromeConfig, host, mChromeState);
+
+        // Include DocumentViewer's own fixed-1.0x Row 2 & Footer height in unscaled chrome math
+        // so ApplyActions() calls SetUnscaledChrome() once with the exact total before any resize/[Fit].
+        float extraDocChromeH = 0.0f;
+        if (mConfig.showHeaderRow2) {
+            extraDocChromeH += ImGui::GetFrameHeightWithSpacing() + 4.0f;
+        }
+        if (mConfig.showFooter) {
+            extraDocChromeH += ImGui::GetTextLineHeightWithSpacing() + 6.0f;
+        }
+        if (act.measured_chrome_h > 0.0f) {
+            act.measured_chrome_h += extraDocChromeH;
         }
 
-        // 2. Sync live X-Plane host state into DocumentViewerConfig
+        ImgWindowChrome::ApplyActions(*this, mChromeConfig, host, mChromeState, act, true, false);
+
+        // Sync chrome edits back into DocumentViewerState and fire legacy subclass hooks
+        syncViewerFromChrome();
+        if (act.zoom_committed) {
+            MarkUserStateDirty();
+            onDocumentZoomChanged(act.from_zoom, act.to_zoom);
+        }
+        if (act.theme_changed || act.glass_changed || act.opacity_changed) {
+            MarkUserStateDirty();
+            onDocumentThemeChanged(mState.theme_index, mState.transparent_hud, mState.window_opacity);
+        }
+        if (act.cursors_changed) {
+            if (!mChromeState.dynamic_cursors) {
+                ImGui::GetIO().MouseDrawCursor = false;
+            }
+            MarkUserStateDirty();
+        }
+
+        // 4. Configure DocumentViewer as sleek Row 2 ([Contents] [Reset] [Find] ... [Reload] [PDF])
+        //    + Nx zoomed Markdown viewport + 1.0x footer (zero duplicate Row-1 or appearance controls)
+        ImGui::DocumentViewerConfig cfg = mConfig;
+        cfg.title               = resolvedTitle.c_str();
+        if ((!cfg.baseDir || cfg.baseDir[0] == '\0') && !mBaseDir.empty()) {
+            cfg.baseDir = mBaseDir.c_str();
+        }
+        if ((!cfg.externalPdfPath || cfg.externalPdfPath[0] == '\0') && !mPdfPath.empty()) {
+            cfg.externalPdfPath = mPdfPath.c_str();
+        }
+        cfg.isPoppedOut         = host.is_popped_out;
+        cfg.isInVr              = host.is_in_vr;
+        cfg.showHeaderRow1      = false;
+        cfg.showTitle           = false;
+        cfg.showCloseButton     = false;
+        cfg.showPopOutButton    = false;
+        cfg.showOpacityControls = false;
+        cfg.showThemePicker     = false;
+        cfg.userData            = this;
+        cfg.onCloseRequested    = &ImgDocWindow::cbCloseRequested;
+        cfg.onReloadRequested   = &ImgDocWindow::cbReloadRequested;
+
+        // Tier-3 ImgWindowChrome::ApplyActions owns Cmd/Ctrl + Wheel zoom cleanly without scroll-leak
+        mState.viewport.enable_ctrl_wheel = false;
+
+        ImGui::DocumentViewer(
+            "##img_doc_window_viewer",
+            mMarkdownText.c_str(),
+            mMarkdownText.size(),
+            mState,
+            &cfg,
+            ImVec2(0.0f, 0.0f));
+
+        if (act.close_requested) {
+            cbCloseRequested(this);
+        }
+#else
+        // Fallback path when WindowChrome is explicitly disabled at compile time
+        ClearWindowDragArea();
+        SetUnscaledChrome(0, kDefaultChromeH);
+
         ImGui::DocumentViewerConfig cfg = mConfig;
         if (!cfg.title || cfg.title[0] == '\0') {
             cfg.title = mDocTitle.c_str();
@@ -580,24 +734,11 @@ protected:
         if ((!cfg.externalPdfPath || cfg.externalPdfPath[0] == '\0') && !mPdfPath.empty()) {
             cfg.externalPdfPath = mPdfPath.c_str();
         }
-        cfg.isPoppedOut         = isPoppedOut;
-        cfg.isInVr              = isInVr;
-        cfg.showOpacityControls = mConfig.showOpacityControls && isSelfDecor;
-        if (showCanonicalRow1) {
-            // Canonical Row 1 already renders [X], centered Title, and [Pop-Out] (2D only).
-            cfg.showTitle        = false;
-            cfg.showCloseButton  = false;
-            cfg.showPopOutButton = false;
-        } else if (isPoppedOut) {
-            // Native OS titlebar owns Title and [X]; surface [Pop-In] on the right of the control row.
-            cfg.showTitle        = false;
-            cfg.showCloseButton  = false;
-            cfg.showPopOutButton = mConfig.showPopOutButton;
-        } else {
-            cfg.showPopOutButton = mConfig.showPopOutButton && !isInVr;
-        }
-        cfg.userData            = this;
-
+        cfg.isPoppedOut           = IsPoppedOut();
+        cfg.isInVr                = IsInVR();
+        cfg.showOpacityControls   = mConfig.showOpacityControls && IsSelfDecorated();
+        cfg.showPopOutButton      = mConfig.showPopOutButton && !cfg.isInVr;
+        cfg.userData              = this;
         cfg.onZoomChanged         = &ImgDocWindow::cbZoomChanged;
         cfg.onFitRequested        = &ImgDocWindow::cbFitRequested;
         cfg.onCursorToggled       = &ImgDocWindow::cbCursorToggled;
@@ -609,25 +750,14 @@ protected:
         cfg.onOpacityChanged      = &ImgDocWindow::cbOpacityChanged;
         cfg.onThemeChanged        = &ImgDocWindow::cbThemeChanged;
 
-        // 3. Position DocumentViewer cleanly below Row 1 (and inset inside X-Plane's 15px
-        //    self-resize border on left/right in 2D in-sim so controls stay 100% clickable).
-        ImVec2 viewerSize(0.0f, 0.0f);
-        if (showCanonicalRow1 || isSelfResizable2D) {
-            const ImVec2 winSz = ImGui::GetWindowSize();
-            ImGui::SetCursorPos(ImVec2(padX, contentTopY));
-            viewerSize = ImVec2(
-                (std::max)(64.0f, winSz.x - padX * 2.0f),
-                (std::max)(64.0f, winSz.y - contentTopY - padBot));
-        }
-
-        // 4. Render composite left-Zoom header + Nx zoomed Markdown viewport + 1.0x footer
         ImGui::DocumentViewer(
             "##img_doc_window_viewer",
             mMarkdownText.c_str(),
             mMarkdownText.size(),
             mState,
             &cfg,
-            viewerSize);
+            ImVec2(0.0f, 0.0f));
+#endif
     }
 
 private:
@@ -636,7 +766,7 @@ private:
         mDocTitle = windowTitle;
         SetWindowTitle(windowTitle);
         SetWindowResizingLimits(kDefaultMinWidth, kDefaultMinHeight, kDefaultMaxWidth, kDefaultMaxHeight);
-        SetUnscaledChrome(0, kDefaultChromeH + (IsSelfDecorated() ? 26 : 0));
+        SetUnscaledChrome(0, kDefaultChromeH);
         SetBaselineWindowSize(initW, initH);
 
         mState.dynamic_cursors_enabled = cursors;
@@ -649,8 +779,30 @@ private:
         mConfig.showCloseButton  = true;
         mConfig.showFooter       = true;
 
-        GetWindowGeometry(mSavedSimLeft, mSavedSimTop, mSavedSimRight, mSavedSimBottom);
-        mHasSavedSimGeometry = (mSavedSimRight > mSavedSimLeft && mSavedSimTop > mSavedSimBottom);
+#if defined(IMGUI_WINDOW_CHROME_H)
+        mChromeConfig.tier         = ImGui::WindowChromeTier::Panel;
+#if defined(IMGEE_WINDOW_CHROME_ROW2_MODE_DEFINED)
+        mChromeConfig.row2_mode    = ImGui::WindowChromeRow2Mode::OverlayDrawer;
+#endif
+        mChromeConfig.width_policy = ImGui::WindowChromeWidthPolicy::AdaptiveCollapse;
+        mChromeConfig.title        = mDocTitle.c_str();
+        mChromeConfig.min_zoom     = 0.50f;
+        mChromeConfig.max_zoom     = 2.50f;
+
+        mChromeState.viewport.min_zoom = 0.50f;
+        mChromeState.viewport.max_zoom = 2.50f;
+        mChromeState.theme_index       = mState.theme_index;
+        mChromeState.glass_on          = mState.transparent_hud;
+        mChromeState.glass_opacity     = mState.window_opacity;
+        mChromeState.opaque_saturation = 1.00f;
+        mChromeState.dynamic_cursors   = cursors;
+
+        mLastSyncedZoom    = mChromeState.GetZoom();
+        mLastSyncedTheme   = mChromeState.theme_index;
+        mLastSyncedGlass   = mChromeState.glass_on;
+        mLastSyncedOpacity = mChromeState.glass_opacity;
+        mLastSyncedSat     = mChromeState.opaque_saturation;
+#endif
 
         ImGuiContext* prevCtx = ImGui::GetCurrentContext();
         ImGuiContext* ownCtx  = getOwnImGuiContext();
@@ -660,10 +812,17 @@ private:
             ImGuiIO& io = ImGui::GetIO();
             io.IniFilename = nullptr;
             io.LogFilename = nullptr;
+#if defined(IMGUI_WINDOW_CHROME_H)
+            ImGui::ApplyWindowChromeTheme(mChromeState.theme_index);
+            const ImGui::WindowChromeHost host = ImgWindowChrome::MakeHost(
+                *this, IsResizableDecoration(), mScaleWindowOnZoom, WindowAnchor::TopLeft());
+            ImgWindowChrome::ApplyWindowBgAlpha(host, mChromeState);
+#else
             ImGui::ApplyDocumentViewerTheme(
                 mState.theme_index,
                 mState.transparent_hud && IsSelfDecorated(),
                 mState.window_opacity);
+#endif
         }
         if (prevCtx) {
             ImGui::SetCurrentContext(prevCtx);
@@ -675,292 +834,91 @@ private:
         return GetImGuiContext();
     }
 
-    float renderCanonicalTitleDragBar(float padX, bool isSelfResizable2D, bool inVR)
+#if defined(IMGUI_WINDOW_CHROME_H)
+    void syncViewerFromChrome()
     {
-        ImGui::ImGeeCompat::SetWindowFontScale(1.0f);
+        mState.viewport.SetZoom(mChromeState.GetZoom());
+        mState.theme_index             = mChromeState.theme_index;
+        mState.transparent_hud         = mChromeState.glass_on;
+        mState.window_opacity          = mChromeState.glass_opacity;
+        mState.dynamic_cursors_enabled = mChromeState.dynamic_cursors;
 
-        const ImGuiStyle& style  = ImGui::GetStyle();
-        const ImVec2      winPos = ImGui::GetWindowPos();
-        const ImVec2      winSz  = ImGui::GetWindowSize();
-        ImDrawList*       dl     = ImGui::GetWindowDrawList();
+        mLastSyncedZoom    = mChromeState.GetZoom();
+        mLastSyncedTheme   = mChromeState.theme_index;
+        mLastSyncedGlass   = mChromeState.glass_on;
+        mLastSyncedOpacity = mChromeState.glass_opacity;
+        mLastSyncedSat     = mChromeState.opaque_saturation;
+    }
 
-        const ImVec4 winBg     = style.Colors[ImGuiCol_WindowBg];
-        const bool   isLightBg = (winBg.x * 0.299f + winBg.y * 0.587f + winBg.z * 0.114f) > 0.55f;
-
-        // Start at y = 8 on SelfDecoratedResizable 2D windows so y = 0..5 stays reserved for
-        // X-Plane's top self-resize grab strip; compact 20px bar height matches FWL/RFC Row 1.
-        const float topBarY  = isSelfResizable2D ? 8.0f : (std::max)(6.0f, style.WindowPadding.y * 0.75f);
-        const float barItemH = 20.0f;
-        const float closeW   = 22.0f;
-        const bool  showClose    = mConfig.showCloseButton;
-        const bool  showPopOut   = mConfig.showPopOutButton && !inVR;
-        const bool  showVrFollow = inVR;
-        const float leftBtnsW    = showClose ? closeW : 0.0f;
-        const float rightBtnW    = (showPopOut || showVrFollow) ? 22.0f : 0.0f;
-
-        // 1. Far-left [X] Close button (rendered in both 2D in-sim and VR)
-        if (showClose) {
-            ImGui::SetCursorPos(ImVec2(padX, topBarY));
-            ImGui::PushStyleColor(ImGuiCol_Button, isLightBg ? ImVec4(0.76f, 0.78f, 0.82f, 0.55f) : ImVec4(0.32f, 0.34f, 0.38f, 0.38f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.24f, 0.24f, 0.92f));
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.65f, 0.16f, 0.16f, 1.0f));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 1.0f));
-            const bool closeClicked = ImGui::Button("##img_doc_row1_close", ImVec2(closeW, barItemH));
-            const bool closeHovered = ImGui::IsItemHovered();
-            const ImVec2 cMin = ImGui::GetItemRectMin();
-            const ImVec2 cMax = ImGui::GetItemRectMax();
-            const ImU32  cCol = closeHovered ? IM_COL32(255, 255, 255, 255) : ImGui::GetColorU32(ImGuiCol_Text);
-            ImGui::DocViewerDetail::DrawToolbarGlyph(
-                dl,
-                ImVec2(0.5f * (cMin.x + cMax.x), 0.5f * (cMin.y + cMax.y)),
-                ImGui::GetFontSize() * 0.82f,
-                cCol,
-                ImGui::DocViewerDetail::ToolbarGlyph_Close);
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor(3);
-            if (closeHovered) {
-                ImGui::DocViewerDetail::SetToolbarCursor(mState, ImGuiMouseCursor_Hand);
-            }
-            ImGui::DocViewerDetail::ShowDelayedTip(
-                ImGui::DocViewerDetail::GetItemIDCompat(),
-                closeHovered,
-                "Close window.");
-            if (closeClicked) {
-                cbCloseRequested(this);
-            }
-        }
-
-        // 2. Far-right [Pop-Out] button (2D in-sim only -- hidden in VR)
-        if (showPopOut) {
-            const float popX = (std::max)(padX + leftBtnsW + 24.0f, winSz.x - padX - rightBtnW);
-            ImGui::SetCursorPos(ImVec2(popX, topBarY));
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            const bool popClicked = ImGui::Button("##img_doc_row1_popout", ImVec2(rightBtnW, barItemH));
-            const bool popHovered = ImGui::IsItemHovered();
-            const ImVec2 pMin = ImGui::GetItemRectMin();
-            const ImVec2 pMax = ImGui::GetItemRectMax();
-            const ImU32  pCol = popHovered ? IM_COL32(255, 255, 255, 255) : ImGui::GetColorU32(ImGuiCol_Text);
-            ImGui::DocViewerDetail::DrawToolbarGlyph(
-                dl,
-                ImVec2(0.5f * (pMin.x + pMax.x), 0.5f * (pMin.y + pMax.y)),
-                ImGui::GetFontSize() * 0.88f,
-                pCol,
-                ImGui::DocViewerDetail::ToolbarGlyph_PopOut);
-            ImGui::PopStyleVar();
-            if (popHovered) {
-                ImGui::DocViewerDetail::SetToolbarCursor(mState, ImGuiMouseCursor_Hand);
-            }
-            ImGui::DocViewerDetail::ShowDelayedTip(
-                ImGui::DocViewerDetail::GetItemIDCompat(),
-                popHovered,
-                "**Pop Out Window**\n\nDetach this manual into an independent desktop OS window.");
-            if (popClicked) {
-                cbPopOutToggled(true, this);
-            }
-        } else if (showVrFollow) {
-            // 2b. VR-only far-right [VR Follow on Teleport] toggle (occupies the hidden Pop-Out slot)
-            const bool  vrFollow = GetVrFollowOnTeleport();
-            const float vrfX     = (std::max)(padX + leftBtnsW + 24.0f, winSz.x - padX - rightBtnW);
-            ImGui::SetCursorPos(ImVec2(vrfX, topBarY));
-            ImVec4 acc = style.Colors[ImGuiCol_CheckMark];
-            if (acc.w < 0.25f) acc = ImVec4(0.26f, 0.62f, 0.96f, 1.0f);
-            if (vrFollow) {
-                ImGui::PushStyleColor(ImGuiCol_Button,        ImVec4(acc.x, acc.y, acc.z, isLightBg ? 0.24f : 0.30f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(acc.x, acc.y, acc.z, isLightBg ? 0.34f : 0.42f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  ImVec4(acc.x, acc.y, acc.z, isLightBg ? 0.44f : 0.54f));
+    void reconcileChromeAndViewerState(bool fireCallbacks)
+    {
+        // Reconcile zoom (e.g. post-build Tier-3 Cmd/Ctrl+Wheel edited mChromeState, or caller edited mState)
+        const float chromeZ = mChromeState.GetZoom();
+        const float viewerZ = mState.viewport.zoom;
+        if (std::fabs(chromeZ - viewerZ) > 0.0005f) {
+            if (std::fabs(viewerZ - mLastSyncedZoom) <= 0.0005f) {
+                // mChromeState moved (e.g. Tier-3 Cmd/Ctrl+Wheel)
+                if (!mPendingZoomCallback) {
+                    mPendingZoomCbOld = viewerZ;
+                }
+                mState.viewport.SetZoom(chromeZ);
+                mLastSyncedZoom      = mState.viewport.zoom;
+                mPendingZoomCallback = true;
             } else {
-                ImGui::PushStyleColor(ImGuiCol_Button,        isLightBg ? ImVec4(0.76f, 0.78f, 0.82f, 0.50f) : ImVec4(0.32f, 0.34f, 0.38f, 0.36f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, isLightBg ? ImVec4(0.68f, 0.72f, 0.78f, 0.72f) : ImVec4(0.42f, 0.46f, 0.52f, 0.58f));
-                ImGui::PushStyleColor(ImGuiCol_ButtonActive,  isLightBg ? ImVec4(0.60f, 0.65f, 0.72f, 0.85f) : ImVec4(0.50f, 0.54f, 0.60f, 0.72f));
-            }
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-            const bool vrfClicked = ImGui::Button("##img_doc_row1_vr_follow", ImVec2(rightBtnW, barItemH));
-            const bool vrfHovered = ImGui::IsItemHovered();
-            const ImVec2 fMin = ImGui::GetItemRectMin();
-            const ImVec2 fMax = ImGui::GetItemRectMax();
-            const ImVec2 fCtr(0.5f * (fMin.x + fMax.x), 0.5f * (fMin.y + fMax.y));
-            const float  fSz  = ImGui::GetFontSize() * 0.86f;
-            ImVec4 glyphCol = vrFollow
-                ? acc
-                : (vrfHovered ? style.Colors[ImGuiCol_Text] : style.Colors[ImGuiCol_TextDisabled]);
-            if (!vrFollow && !vrfHovered && glyphCol.w < 0.45f) {
-                glyphCol = style.Colors[ImGuiCol_Text];
-                glyphCol.w *= 0.68f;
-            }
-            const ImU32 fCol = ImGui::GetColorU32(glyphCol);
-            bool drewGlyph = false;
-#if defined(IMGUI_ICONS_H) && defined(CONTRIB_ICONS_AVAILABLE)
-            {
-                const ImVec2 tl(std::floor(fCtr.x - fSz * 0.5f + 0.5f), std::floor(fCtr.y - fSz * 0.5f + 0.5f));
-                drewGlyph = ImGui::DrawIconUnified(dl, tl, fSz, fCol, "magnet", nullptr, true, nullptr);
-            }
-#endif
-            if (!drewGlyph && dl) {
-                // Crisp fallback U-magnet glyph (open at top, two pole tips + rounded arch bottom)
-                const float r  = fSz * 0.34f;
-                const float sw = (std::max)(1.6f, fSz * 0.16f);
-                const float topY = fCtr.y - r * 0.95f;
-                const float midY = fCtr.y + r * 0.05f;
-                dl->PathClear();
-                dl->PathLineTo(ImVec2(fCtr.x - r, topY));
-                dl->PathLineTo(ImVec2(fCtr.x - r, midY));
-                dl->PathArcTo(ImVec2(fCtr.x, midY), r, 3.14159265f, 0.0f, 12);
-                dl->PathLineTo(ImVec2(fCtr.x + r, topY));
-                dl->PathStroke(fCol, 0, sw);
-                const float tipH = (std::max)(1.6f, fSz * 0.17f);
-                const ImU32 tipCol = vrFollow ? IM_COL32(255, 255, 255, 235) : fCol;
-                dl->AddLine(ImVec2(fCtr.x - r, topY), ImVec2(fCtr.x - r, topY + tipH), tipCol, sw);
-                dl->AddLine(ImVec2(fCtr.x + r, topY), ImVec2(fCtr.x + r, topY + tipH), tipCol, sw);
-            }
-            if (vrFollow && dl) {
-                dl->AddRect(fMin, fMax, ImGui::GetColorU32(ImVec4(acc.x, acc.y, acc.z, 0.80f)), style.FrameRounding, 0, 1.0f);
-            }
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor(3);
-            if (vrfHovered) {
-                ImGui::DocViewerDetail::SetToolbarCursor(mState, ImGuiMouseCursor_Hand);
-            }
-            ImGui::DocViewerDetail::ShowDelayedTip(
-                ImGui::DocViewerDetail::GetItemIDCompat(),
-                vrfHovered,
-                vrFollow
-                    ? "**VR Follow on Teleport: ON**\n\nThis window follows you after VR seat-hops and external walkarounds.\nClick to leave it parked in place."
-                    : "**VR Follow on Teleport: OFF**\n\nThis window stays parked in 3D space.\nClick to follow you on VR seat-hops and external walkarounds.");
-            if (vrfClicked) {
-                SetVrFollowOnTeleport(!vrFollow);
-                MarkUserStateDirty();
+                // Caller mutated mState.viewport.zoom directly
+                mChromeState.SetZoom(viewerZ);
+                SetCurrentZoomScale(mChromeState.GetZoom());
+                mLastSyncedZoom = mChromeState.GetZoom();
             }
         }
 
-        // 3. Full-width subtle drag strip + centered monospace Title
-        const int dragL = static_cast<int>(padX + (showClose ? (leftBtnsW + 6.0f) : 0.0f));
-        const int dragR = static_cast<int>((std::max)(
-            static_cast<float>(dragL + 24),
-            winSz.x - padX - ((showPopOut || showVrFollow) ? (rightBtnW + 6.0f) : 0.0f)));
-        const int dragT = static_cast<int>(topBarY);
-        const int dragB = static_cast<int>(topBarY + barItemH);
-
-        if (!inVR) {
-            SetWindowDragArea(dragL, dragT, dragR, dragB);
-        } else {
-            ClearWindowDragArea();
+        // Reconcile appearance (e.g. post-build Tier-3 Option/Alt+Wheel edited glass_opacity / opaque_saturation)
+        if (mChromeState.theme_index != mLastSyncedTheme) {
+            mState.theme_index    = mChromeState.theme_index;
+            mLastSyncedTheme      = mChromeState.theme_index;
+            mPendingThemeCallback = true;
+        } else if (mState.theme_index != mLastSyncedTheme) {
+            mChromeState.theme_index = mState.theme_index;
+            mLastSyncedTheme         = mState.theme_index;
+            mDocThemeApplied         = false;
         }
 
-        const ImVec2 stripMin(winPos.x + static_cast<float>(dragL), winPos.y + topBarY);
-        const ImVec2 stripMax(winPos.x + static_cast<float>(dragR), winPos.y + topBarY + barItemH);
-        const bool dragHovered = !inVR && ImGui::IsMouseHoveringRect(stripMin, stripMax) && !IsWindowMoving();
-        const bool dragActive  = !inVR && IsWindowMoving();
+        if (mChromeState.glass_on != mLastSyncedGlass) {
+            mState.transparent_hud = mChromeState.glass_on;
+            mLastSyncedGlass       = mChromeState.glass_on;
+            mPendingThemeCallback  = true;
+        } else if (mState.transparent_hud != mLastSyncedGlass) {
+            mChromeState.glass_on = mState.transparent_hud;
+            mLastSyncedGlass      = mState.transparent_hud;
+        }
 
-        const ImU32 trackCol = isLightBg
-            ? ((dragHovered || dragActive) ? IM_COL32(0, 0, 0, 26) : IM_COL32(0, 0, 0, 12))
-            : ((dragHovered || dragActive) ? IM_COL32(255, 255, 255, 18) : IM_COL32(255, 255, 255, 7));
-        dl->AddRectFilled(stripMin, stripMax, trackCol, 3.0f);
+        if (std::fabs(mChromeState.glass_opacity - mLastSyncedOpacity) > 0.0005f) {
+            mState.window_opacity = mChromeState.glass_opacity;
+            mLastSyncedOpacity    = mChromeState.glass_opacity;
+            mPendingThemeCallback = true;
+        } else if (std::fabs(mState.window_opacity - mLastSyncedOpacity) > 0.0005f) {
+            mChromeState.glass_opacity = mState.window_opacity;
+            mLastSyncedOpacity         = mState.window_opacity;
+        }
 
-        const std::string barTitle = (mConfig.title && mConfig.title[0] != '\0')
-            ? std::string(mConfig.title)
-            : (!mDocTitle.empty()
-                ? mDocTitle
-                : (!mState._auto_doc_title.empty() ? mState._auto_doc_title : std::string("Documentation")));
-        if (!barTitle.empty()) {
-            bool pushedMono = false;
-#if defined(IMGUI_FONT_ROLES_H) && !defined(IMGEE_DISABLE_TYPOGRAPHY) && !defined(CONTRIB_DISABLE_TYPOGRAPHY)
-            if (ImFont* monoFont = ImGui::GetFont(ImGui::ImFontRole::Monospace)) {
-                ImGui::ImGeeCompat::PushFont(monoFont);
-                pushedMono = true;
+        if (std::fabs(mChromeState.opaque_saturation - mLastSyncedSat) > 0.0005f) {
+            mLastSyncedSat        = mChromeState.opaque_saturation;
+            mPendingThemeCallback = true;
+        }
+
+        if (fireCallbacks) {
+            if (mPendingZoomCallback) {
+                const float oldZ     = mPendingZoomCbOld;
+                mPendingZoomCallback = false;
+                onDocumentZoomChanged(oldZ, mState.viewport.zoom);
             }
-#endif
-            ImFont* drawFont = ImGui::GetFont();
-            const float fSz  = ImGui::GetFontSize();
-            const ImVec2 tSz = drawFont ? drawFont->CalcTextSizeA(fSz, FLT_MAX, 0.0f, barTitle.c_str())
-                                        : ImGui::CalcTextSize(barTitle.c_str());
-            const float midX = 0.5f * (stripMin.x + stripMax.x);
-            const float midY = 0.5f * (stripMin.y + stripMax.y);
-            const float tx   = (std::max)(stripMin.x + 8.0f, std::floor(midX - 0.5f * tSz.x));
-            const float ty   = std::floor(midY - 0.5f * tSz.y);
-            const ImVec4 textCol4 = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-            const ImU32  tCol = ImGui::GetColorU32(ImVec4(
-                textCol4.x, textCol4.y, textCol4.z,
-                dragActive ? 0.96f : (dragHovered ? 0.92f : 0.85f)));
-            dl->PushClipRect(stripMin, stripMax, true);
-            dl->AddText(drawFont, fSz, ImVec2(tx, ty), tCol, barTitle.c_str());
-            dl->PopClipRect();
-            if (pushedMono) {
-                ImGui::PopFont();
+            if (mPendingThemeCallback) {
+                mPendingThemeCallback = false;
+                onDocumentThemeChanged(mState.theme_index, mState.transparent_hud, mState.window_opacity);
             }
         }
-
-        if ((dragHovered || dragActive) && mState.dynamic_cursors_enabled) {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-        }
-        if (!inVR) {
-            ImGui::DocViewerDetail::ShowDelayedTip(
-                ImGui::GetID("##img_doc_window_drag_bar"),
-                dragHovered,
-                "### Window Drag Bar\nLeft-drag here (or right-drag anywhere inside the window) to move it.");
-        }
-
-        return topBarY + barItemH + 6.0f;
     }
-
-    void schedulePositionMode(XPLMWindowPositioningMode mode)
-    {
-        mPendingPosMode = static_cast<int>(mode);
-#if defined(XPLM210)
-        if (!mFlightLoopId) {
-            XPLMCreateFlightLoop_t flDef;
-            std::memset(&flDef, 0, sizeof(flDef));
-            flDef.structSize   = sizeof(flDef);
-            flDef.phase        = xplm_FlightLoop_Phase_BeforeFlightModel;
-            flDef.callbackFunc = &ImgDocWindow::flightLoopCB;
-            flDef.refcon       = this;
-            mFlightLoopId      = XPLMCreateFlightLoop(&flDef);
-        }
-        if (mFlightLoopId) {
-            XPLMScheduleFlightLoop(mFlightLoopId, -1.0f, 1);
-        }
-#else
-        if (!mLegacyFlightLoopRegistered) {
-            XPLMRegisterFlightLoopCallback(&ImgDocWindow::flightLoopCB, -1.0f, this);
-            mLegacyFlightLoopRegistered = true;
-        } else {
-            XPLMSetFlightLoopCallbackInterval(&ImgDocWindow::flightLoopCB, -1.0f, 1, this);
-        }
 #endif
-    }
-
-    static float flightLoopCB(float, float, int, void* inRefcon)
-    {
-        ImgDocWindow* self = static_cast<ImgDocWindow*>(inRefcon);
-        if (!self || self->mPendingPosMode < 0) {
-            return 0.0f;
-        }
-
-        const XPLMWindowPositioningMode targetMode =
-            static_cast<XPLMWindowPositioningMode>(self->mPendingPosMode);
-        self->mPendingPosMode = -1;
-
-        if ((targetMode == xplm_WindowPopOut || targetMode == xplm_WindowVR) && self->IsInsideSim()) {
-            self->GetWindowGeometry(
-                self->mSavedSimLeft, self->mSavedSimTop, self->mSavedSimRight, self->mSavedSimBottom);
-            self->mHasSavedSimGeometry =
-                (self->mSavedSimRight > self->mSavedSimLeft && self->mSavedSimTop > self->mSavedSimBottom);
-        }
-
-        self->SetWindowPositioningMode(targetMode, -1);
-
-        if (targetMode == xplm_WindowPositionFree && self->mHasSavedSimGeometry) {
-            int l = self->mSavedSimLeft;
-            int t = self->mSavedSimTop;
-            int r = self->mSavedSimRight;
-            int b = self->mSavedSimBottom;
-            ClampGeometryToScreen(
-                l, t, r, b,
-                kDefaultMinWidth, kDefaultMinHeight, kDefaultMaxWidth, kDefaultMaxHeight,
-                self->GetEffectiveTopMargin());
-            self->SetWindowGeometry(l, t, r, b);
-        }
-        return 0.0f;
-    }
 
     // ------------------------------------------------------------------------
     // Static DocumentViewer Callback Trampolines
@@ -1002,14 +960,14 @@ private:
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
-        self->schedulePositionMode(wantPopOut ? xplm_WindowPopOut : xplm_WindowPositionFree);
+        self->DeferPositioningMode(wantPopOut ? xplm_WindowPopOut : xplm_WindowPositionFree, -1);
     }
 
     static void cbVrRequested(void* userData)
     {
         ImgDocWindow* self = static_cast<ImgDocWindow*>(userData);
         if (!self) return;
-        self->schedulePositionMode(xplm_WindowVR);
+        self->DeferPositioningMode(xplm_WindowVR, -1);
     }
 
     static void cbCloseRequested(void* userData)
@@ -1159,25 +1117,25 @@ private:
     ImGui::DocumentViewerConfig mConfig{};
     ImGuiContext*               mDocImGuiContext = nullptr;
 
+#if defined(IMGUI_WINDOW_CHROME_H)
+    ImGui::WindowChromeConfig   mChromeConfig;
+    ImGui::WindowChromeState    mChromeState;
+    float                       mLastSyncedZoom       = 1.00f;
+    int                         mLastSyncedTheme      = ImGui::DocumentViewerTheme_Charcoal;
+    bool                        mLastSyncedGlass      = true;
+    float                       mLastSyncedOpacity    = 0.95f;
+    float                       mLastSyncedSat        = 1.00f;
+    bool                        mPendingZoomCallback  = false;
+    float                       mPendingZoomCbOld     = 1.00f;
+    bool                        mPendingThemeCallback = false;
+#endif
+
     bool   mScaleWindowOnZoom      = true;
     bool   mEnableTopDragGrip      = true;
     bool   mAutoReloadOnDiskChange = true;
     bool   mDocThemeApplied        = false;
     time_t mLastMtime              = 0;
     float  mAutoReloadAccum        = 0.0f;
-
-    int  mSavedSimLeft        = 0;
-    int  mSavedSimTop         = 0;
-    int  mSavedSimRight       = 0;
-    int  mSavedSimBottom      = 0;
-    bool mHasSavedSimGeometry = false;
-    int  mPendingPosMode      = -1;
-
-#if defined(XPLM210)
-    XPLMFlightLoopID mFlightLoopId = nullptr;
-#else
-    bool mLegacyFlightLoopRegistered = false;
-#endif
 };
 
 // Auto-register ImgDocWindow as ImGee's built-in User Guide launcher whenever both headers
